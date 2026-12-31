@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+
+# 虛擬環境
+.venv/
+venv/
+
+# 編輯器與作業系統
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Dropbox衝突複本
+*衝突的複本*
+*(conflicted copy*
+
+# Claude Code
+.claude/
+
+# 模擬輸出
+results/
+sminet_N*/
+
+# 舊版封存（不發布）
+_archive_*/

@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sminet"
+version = "2.8.0"
+description = "Social mirror identity bipartite network: generation, visualization and verification of daily-contact networks"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+authors = [{name = "Chung-Yuan Huang"}]
+keywords = ["bipartite network", "social mirror identity", "daily-contact network", "complex networks", "agent-based model", "NetworkX", "PySide6"]
+classifiers = [
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+]
+dependencies = [
+    "PySide6>=6.12.1",
+    "networkx>=3.7",
+    "numpy>=2.5",
+    "scipy>=1.18",
+    "pandas>=3.1",
+    "matplotlib>=3.11",
+    "pyarrow>=27.0",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=9"]
+
+[project.scripts]
+sminet = "sminet.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["sminet*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
