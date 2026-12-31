@@ -31,6 +31,11 @@ dependencies = [
 [project.optional-dependencies]
 test = ["pytest>=9"]
 
+[project.urls]
+Homepage = "https://github.com/canslab1/SMINet"
+Repository = "https://github.com/canslab1/SMINet"
+Issues = "https://github.com/canslab1/SMINet/issues"
+
 [project.scripts]
 sminet = "sminet.__main__:main"
 
