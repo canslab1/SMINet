@@ -1,4 +1,4 @@
-"""背景執行緒：生成與分析網絡時保持介面可操作，並支援中止。"""
+"""背景執行緒：生成與分析網絡、執行進階分析時保持介面可操作，並支援中止。"""
 from __future__ import annotations
 import traceback
 from PySide6.QtCore import QThread, Signal
@@ -52,5 +52,39 @@ class SessionThread(QThread):
             self.failed.emit(f"此參數與人口的組合無法生成網絡。\n{e}\n\n請提高人口數或更換種子。")
         except (ValueError, OSError, KeyError) as e:
             self.failed.emit(str(e))
+        except Exception:                                 # 非預期錯誤：完整呈現，不隱藏
+            self.failed.emit(traceback.format_exc())
+
+
+class TaskThread(QThread):
+    """在背景執行一項分析。work是接受進度回報函式的函式；它自行保存結果，本類別只回報完成、中止或失敗。"""
+    progressed = Signal(int)
+    succeeded = Signal()
+    failed = Signal(str)
+
+    def __init__(self, work, parent=None):
+        super().__init__(parent)
+        self.work, self._stop, self._last = work, False, -1
+
+    def cancel(self):
+        """要求中止；於下一次回報進度時生效。"""
+        self._stop = True
+
+    def _progress(self, x):
+        """將0至1的進度換算為百分比；已要求中止時拋出Cancelled。"""
+        if self._stop:
+            raise Cancelled
+        v = int(100 * x)
+        if v != self._last:
+            self._last = v
+            self.progressed.emit(v)
+
+    def run(self):
+        """執行緒主體：成功時發出succeeded；中止時以空字串、其他失敗以完整的錯誤訊息發出failed。"""
+        try:
+            self.work(self._progress)
+            self.succeeded.emit()
+        except Cancelled:
+            self.failed.emit("")
         except Exception:                                 # 非預期錯誤：完整呈現，不隱藏
             self.failed.emit(traceback.format_exc())

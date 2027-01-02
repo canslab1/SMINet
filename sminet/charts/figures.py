@@ -1,4 +1,7 @@
-"""網絡圖表：六頁共34張。前四頁是驗證圖表，第五頁呈現混合型態，第六頁呈現網絡結構；另有關係圖分頁所用的度分布。每張圖同時回傳數據表與滑鼠提示點。"""
+"""網絡圖表：六頁共34張，生成網絡後自動繪製；前四頁是驗證圖表，第五頁呈現混合型態，第六頁呈現網絡結構。
+
+另有兩頁進階分析各4張（k-核分解與移除節點分析），由使用者啟動後才計算；以及關係圖分頁所用的度分布。每張圖同時回傳數據表與滑鼠提示點。
+"""
 from __future__ import annotations
 from dataclasses import dataclass, field
 import numpy as np
@@ -9,11 +12,13 @@ from ..core.generator import dtn_pmf, pl_pmf
 from ..core.params import (BANDS, BUSINESS, BUSINESS_ZH, CATEGORY, CATEGORY_ZH, CH, CRAM, DAYCARE, DC, DEPT, DORM, EL, FW, HOME, IN, JAIL, LTC, NONE, NR, NU, NURSERY, OPEN, ROLE_ZH, SITTER, ST, TYPE_ZH, WK)
 from ..core.structure import kmax, place_name, public_capacity, public_count, public_type, resident_count, visit_target
 from ..analysis.graph import sample_clustering
+from .advanced import HALF, ORDERS, TARGET, core_by_degree, core_summary, cores, inner, removal, removal_summary, repeats
 from .mixing import KINDS, age_mixing, place_mixing, settings
 from .projection import SIDES, assortativity
 from .topology import component_sizes, distance_table, graphs, neighbour_degree, place_clustering, uncorrelated, weight_table
 
 PAGES = {"degree": "度分布驗證", "people": "人口與場所驗證", "mechanism": "機制驗證", "contact": "接觸結構", "mixing": "混合型態", "structure": "網絡結構"}
+EXTRA = {"cores": "k-核分解", "removal": "移除節點分析"}      # 進階分析：不自動繪製，結果由advanced計算後才畫
 MAX_POINTS = 1500       # 散布圖最多繪製的點數；超過時隨機抽樣並於副標題註明
 
 
@@ -550,16 +555,16 @@ def _heat(ax, t, M, color, annotate=False):
 
 
 def _age_heat(ax, s, t, kind, color):
-    """年齡別接觸矩陣的熱圖；kind為mixing.KINDS之一。橫軸為本人的年齡組，縱軸為接觸對象的年齡組。"""
+    """年齡別接觸矩陣的熱圖；kind為mixing.KINDS之一。縱軸為本人的年齡組，橫軸為接觸者的年齡組，每一列就是該年齡組的人所接觸的對象。"""
     M, K, title = age_mixing(s)[0][kind], len(BANDS), f"年齡別接觸矩陣：{kind}"
-    _style(ax, t, title, f"平均每人當天接觸的人數；最大{M.max():.1f}人", "本人的年齡組", "接觸對象的年齡組", "both")
-    _heat(ax, t, M.T, color)
+    _style(ax, t, title, f"平均每人當天接觸的人數；最大{M.max():.1f}人", "接觸者的年齡組", "本人的年齡組", "both")
+    _heat(ax, t, M, color)
     ax.set_xticks(range(K), BANDS, rotation=90, fontsize=7)
     ax.set_yticks(range(K), BANDS, fontsize=7)
     a, b = (x.ravel() for x in np.indices((K, K)))
-    table = pd.DataFrame(M, columns=[f"對象{x}歲" for x in BANDS])
+    table = pd.DataFrame(M, columns=[f"接觸者{x}歲" for x in BANDS])
     table.insert(0, "本人的年齡組", BANDS)
-    return Panel(title, ax, table, [(a, b, [f"本人{BANDS[i]}歲、對象{BANDS[j]}歲：平均{M[i, j]:.2f}人" for i, j in zip(a, b)])])
+    return Panel(title, ax, table, [(b, a, [f"本人{BANDS[i]}歲、接觸者{BANDS[j]}歲：平均{M[i, j]:.2f}人" for i, j in zip(a, b)])])
 
 
 def _age_all(ax, s, t):
@@ -615,12 +620,12 @@ def _settings(ax, s, t):
 def _place_links(ax, s, t):
     """呈現場所類別之間的連結：一個場所平均與幾個各類的場所有共同的人（定義見projection）。數據表為依場所型別的明細。"""
     (M, n, detail), K, title = place_mixing(s), len(CATEGORY_ZH), "場所類別之間的連結"
-    _style(ax, t, title, "平均每個場所相鄰的各類場所數；相鄰即當天有共同的人", "場所的類別", "相鄰場所的類別", "both")
-    _heat(ax, t, M.T, t.ink2, annotate=True)
-    ax.set_xticks(range(K), [f"{c}\n{k:,}個" for c, k in zip(CATEGORY_ZH, n)], fontsize=8)
-    ax.set_yticks(range(K), CATEGORY_ZH, fontsize=8)
+    _style(ax, t, title, "平均每個場所相鄰的各類場所數；相鄰即當天有共同的人", "相鄰場所的類別", "場所的類別", "both")
+    _heat(ax, t, M, t.ink2, annotate=True)
+    ax.set_xticks(range(K), CATEGORY_ZH, fontsize=8)
+    ax.set_yticks(range(K), [f"{c}\n{k:,}個" for c, k in zip(CATEGORY_ZH, n)], fontsize=8)
     a, b = (x.ravel() for x in np.indices((K, K)))
-    return Panel(title, ax, detail, [(a, b, [f"每個{CATEGORY_ZH[i]}的場所平均相鄰{M[i, j]:.2f}個{CATEGORY_ZH[j]}的場所" for i, j in zip(a, b)])])
+    return Panel(title, ax, detail, [(b, a, [f"每個{CATEGORY_ZH[i]}的場所平均相鄰{M[i, j]:.2f}個{CATEGORY_ZH[j]}的場所" for i, j in zip(a, b)])])
 
 
 # ---------------- 第六頁：網絡結構 ----------------
@@ -742,10 +747,139 @@ def _category_cluster(ax, s, t):
     return Panel(title, ax, df, pts)
 
 
+# ---------------- 進階分析：k-核分解（按需執行，見advanced） ----------------
+def _core_ccdf(ax, s, t):
+    """呈現k-核分解：兩個投影的核數分布，即核數不小於k的節點占全部節點的比例。"""
+    C, title, rows, pts = cores(s), "核數的分布：互補累積分布", [], []
+    _style(ax, t, title, "；".join(f"{SIDES[k][1]}的最大核數{int(C[k].max()):,}" for k, _ in NET), "核數 k", "Pr(核數 ≥ k)", "both")
+    for side, _ in NET:
+        (name, c), x = _net(t, side), C[side]
+        if (x > 0).any():
+            v, y = _ccdf(x[x > 0])
+            y = y * (x > 0).mean()
+            ax.plot(v, y, color=c, linewidth=2, label=name, zorder=3)
+            pts.append((v, y, [f"{name} 核數≥{a:,}：{b:.2%}" for a, b in zip(v, y)]))
+            rows += [(name, int(a), b) for a, b in zip(v, y)]
+    if ax.lines:
+        _plain_log(ax, "xy")
+        _legend(ax, t, loc="lower left")
+    return Panel(title, ax, pd.DataFrame(rows, columns=["網絡", "k", "Pr(核數≥k)"]), pts)
+
+
+def _core_degree(ax, s, t):
+    """呈現核數與度的關係：度相近的節點的平均核數。核數不會超過度（虛線）；曲線變平之處，度再大的節點也不在更深的核心。"""
+    title, frames, pts, top = "核數與度", [], [], 1
+    rank = core_summary(s)[0].iloc[5]
+    _style(ax, t, title, f"等級相關：人{rank.iloc[1]:.3f}、場所{rank.iloc[2]:.3f}；虛線為核數等於度", "節點的度 d", "平均核數", "both")
+    for side, mark in NET:
+        (name, c), df = _net(t, side), core_by_degree(s, side)
+        frames.append(df.assign(網絡=name))
+        if len(df):
+            top = max(top, df["平均度"].max())
+            ax.plot(df["平均度"], df["平均核數"], marker=mark, color=c, markersize=4.5, linewidth=1.6, label=name, zorder=3)
+            pts.append((df["平均度"].to_numpy(), df["平均核數"].to_numpy(),
+                        [f"{name}　度{a:,}至{b:,}（{n:,}個節點）：平均核數{v:.1f}" for a, b, n, v in zip(df["度的下界"], df["度的上界"], df["節點數"], df["平均核數"])]))
+    if ax.lines:
+        ax.plot([1, top], [1, top], color=t.ink2, linewidth=1.2, linestyle=(0, (5, 3)), zorder=1)
+        _plain_log(ax, "xy")
+        _legend(ax, t, loc="upper left")
+    return Panel(title, ax, pd.concat(frames)[["網絡", "度的下界", "度的上界", "節點數", "平均度", "平均核數"]], pts)
+
+
+def _shares(ax, t, names, whole, part, labels):
+    """橫向的成對長條：每一類在全體中的比例（藍）與在某個子集中的比例（橘）；回傳滑鼠提示點。"""
+    y, h = np.arange(len(names))[::-1], 0.36
+    ax.barh(y + h / 2 + 0.02, whole, height=h, color=t.series[0], label=labels[0], zorder=2)
+    ax.barh(y - h / 2 - 0.02, part, height=h, color=t.series[1], label=labels[1], zorder=2)
+    ax.set_yticks(y, names)
+    ax.xaxis.set_major_formatter(PercentFormatter(1, decimals=0))
+    _legend(ax, t, loc="lower right")
+    tip = [f"{n}：{labels[0]}{a:.1%}，{labels[1]}{b:.1%}" for n, a, b in zip(names, whole, part)]
+    return [(whole, y + h / 2, tip), (part, y - h / 2, tip)]
+
+
+def _core_roles(ax, s, t):
+    """呈現接觸關係圖的最內核由哪些角色組成：各角色占人口與占最內核的比例。"""
+    w, who, title = s.world, inner(s, "P"), "最內核由哪些角色組成"
+    pop, inn = np.bincount(w.r, minlength=NR) / w.N, np.bincount(w.r[who], minlength=NR) / len(who)
+    _style(ax, t, title, f"接觸關係圖的最內核共{len(who):,}人（核數{int(cores(s)['P'].max()):,}）", "占比", "", "x")
+    pts = _shares(ax, t, ROLE_ZH, pop, inn, ("占全體人口", "占最內核"))
+    return Panel(title, ax, pd.DataFrame({"角色": ROLE_ZH, "占人口": pop, "占最內核": inn, "最內核的人數": np.bincount(w.r[who], minlength=NR)}), pts)
+
+
+def _core_places(ax, s, t):
+    """呈現場所關係圖的最內核由哪些類別的場所組成：各類占全部場所與占最內核的比例。"""
+    w, who, title, K = s.world, inner(s, "E"), "最內核由哪些場所組成", len(CATEGORY_ZH)
+    cat = np.array(CATEGORY)[w.s]
+    all_, inn = np.bincount(cat, minlength=K) / w.M, np.bincount(cat[who], minlength=K) / len(who)
+    _style(ax, t, title, f"場所關係圖的最內核共{len(who):,}個場所（核數{int(cores(s)['E'].max()):,}）", "占比", "", "x")
+    pts = _shares(ax, t, CATEGORY_ZH, all_, inn, ("占全部場所", "占最內核"))
+    return Panel(title, ax, pd.DataFrame({"類別": CATEGORY_ZH, "占全部場所": all_, "占最內核": inn, "最內核的場所數": np.bincount(cat[who], minlength=K)}), pts)
+
+
+# ---------------- 進階分析：移除節點分析（按需執行，見advanced） ----------------
+def _removal_curve(ax, s, t, side):
+    """移除人或關閉場所之後，最大連通分量占人口的比例；兩條線分別為由大到小與隨機的順序，橫線為人口的一半。"""
+    g = removal(s)[0]
+    g = g[g["對象"] == TARGET[side]]
+    title, key = f"{TARGET[side]}之後的最大連通分量", "接觸度" if side == "P" else "對外人數"
+    half = removal_summary(s)[0]
+    half = half[half["對象"] == TARGET[side]]["降到人口一半以下所需的比例"].to_numpy()
+    say = lambda v: "範圍內未達" if np.isnan(v) else f"{v:.1%}"
+    _style(ax, t, title, f"降到人口一半以下：依{key}{say(half[0])}、隨機{say(half[1])}", "移除的人口比例" if side == "P" else "關閉的場所比例（占可關閉的場所）", "最大分量占人口的比例", "both")
+    pts = []
+    for order, name, c, ls in ((ORDERS[0], f"依{key}由大到小", t.ink, "-"), (ORDERS[1], f"隨機（{repeats(s.world)}次的平均）", t.ink2, (0, (5, 3)))):
+        x, y = (g[g["順序"] == order][k].to_numpy() for k in ("移除的比例", "最大分量占人口的比例"))
+        ax.plot(x, y, color=c, linewidth=2, linestyle=ls, label=name, zorder=3)
+        pts.append((x, y, [f"{name}　{TARGET[side]}{a:.1%}：最大分量{b:.1%}" for a, b in zip(x, y)]))
+    ax.axhline(HALF, color=t.axis, linewidth=1.0, zorder=1)
+    ax.set_ylim(0, 1)
+    ax.xaxis.set_major_formatter(PercentFormatter(1, decimals=0))
+    ax.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
+    _legend(ax, t, loc="upper right" if side == "P" else "lower left")
+    return Panel(title, ax, g, pts)
+
+
+def _remove_people(ax, s, t):
+    """呈現移除節點分析：依接觸度由高到低或隨機移除人之後的最大連通分量。"""
+    return _removal_curve(ax, s, t, "P")
+
+
+def _close_places(ax, s, t):
+    """呈現移除節點分析：依對外人數由多到少或隨機關閉場所之後的最大連通分量。"""
+    return _removal_curve(ax, s, t, "E")
+
+
+def _closure(ax, s, t, column, title, sub, fmt, percent):
+    """分類關閉的五種情境各一條長條，並標出數值；column為情境表的欄名。"""
+    cases = removal(s)[1]
+    x, y = np.arange(len(cases)), cases[column].to_numpy()
+    _style(ax, t, title, sub, "關閉的場所", column)
+    ax.bar(x, y, width=0.55, color=t.series[0], zorder=2)
+    for a, v in zip(x, y):
+        ax.annotate(fmt.format(v), (a, v), xytext=(0, 3), textcoords="offset points", ha="center", color=t.ink2, fontsize=8.5)
+    ax.set_xticks(x, ["不關閉", *CATEGORY_ZH[1:], "三類全部"])
+    ax.set_ylim(0, max(float(y.max()), 1e-9) * 1.15)
+    if percent:
+        ax.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
+    return Panel(title, ax, cases, [(x, y, [f"{n}：{column}{fmt.format(v)}（關閉{k:,}個場所）" for n, v, k in zip(cases["情境"], y, cases["關閉的場所數"])])])
+
+
+def _closure_giant(ax, s, t):
+    """呈現分類關閉的五種情境：最大連通分量占人口的比例。"""
+    return _closure(ax, s, t, "最大分量占人口的比例", "分類關閉：最大連通分量", "關閉全部某一類場所之後，仍連在一起的人口比例", "{:.1%}", True)
+
+
+def _closure_degree(ax, s, t):
+    """呈現分類關閉的五種情境：平均接觸度（D-09）。三類全部關閉時只剩同住者與機構內的接觸。"""
+    return _closure(ax, s, t, "平均接觸度", "分類關閉：平均接觸度", "關閉全部某一類場所之後，平均每人當天接觸的人數", "{:.1f}", False)
+
+
 LAYOUT = {"degree": (_fixed, _visits, _capacity, _contact), "people": (_age, _household, _outing, _team, _roles, _survey),
           "mechanism": (_places, _attach, _occupancy, _lock, _cutoff, _time), "contact": (_by_role, _super, _family, _biggest, _cluster, _business),
           "mixing": (_age_all, _age_close, _age_casual, _age_degree, _settings, _place_links),
-          "structure": (_knn, _distance, _components, _weights, _category_degree, _category_cluster)}
+          "structure": (_knn, _distance, _components, _weights, _category_degree, _category_cluster),
+          "cores": (_core_ccdf, _core_degree, _core_roles, _core_places), "removal": (_remove_people, _close_places, _closure_giant, _closure_degree)}
 
 
 def draw_page(fig, page, session, theme):

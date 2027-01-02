@@ -7,7 +7,8 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
-from sminet.charts.figures import LAYOUT
+from sminet.charts.advanced import ready
+from sminet.charts.figures import EXTRA, LAYOUT
 from sminet.gui.main_window import MainWindow
 
 
@@ -129,6 +130,62 @@ def test_summary_tables(app, win, tmp_path):
     assert t.frames["role"] is role and not t.dirty
     generate(app, win, 600, 2)
     assert t.frames["role"] is not role and t.tables["role"].item(13, 1).text() == "600"
+
+
+def test_advanced_analyses_run_only_on_demand(app, win):
+    """進階分析：生成網絡後不自動執行；按下按鈕才計算，完成後顯示四張圖與摘要。算過的再按一次只切換顯示。"""
+    a = win.advanced
+    assert not any(b.isEnabled() for b in a.buttons.values()) and [b.text() for b in a.buttons.values()] == ["k-核分解", "移除節點分析"]
+    generate(app, win)
+    s = win.session
+    for i in range(win.tabs.count()):
+        win.tabs.setCurrentIndex(i)
+        app.processEvents()
+    win.tabs.setCurrentWidget(a)
+    assert all(b.isEnabled() for b in a.buttons.values()) and not a.done and not any(ready(s, k) for k in EXTRA) and a.stack.currentWidget() is a.blank
+    for key in EXTRA:
+        QTest.mouseClick(a.buttons[key], Qt.MouseButton.LeftButton)
+        assert a.running == key and not a.buttons[key].isEnabled() and a.bar.isVisible() and a.stop_button.isVisible()
+        wait(app, lambda: not a.running)
+        app.processEvents()
+        assert key in a.done and ready(s, key) and a.stack.currentWidget() is a.pages[key] and not a.bar.isVisible()
+        assert len(a.charts[key].panels) == 4 and "分析結果" in a.texts[key].toPlainText() and "%" in a.texts[key].toPlainText()
+    QTest.mouseClick(a.buttons["cores"], Qt.MouseButton.LeftButton)
+    assert a.running is None and a.stack.currentWidget() is a.pages["cores"]
+    win.set_scheme("dark")
+    app.processEvents()
+    assert a.done == set(EXTRA) and a.charts["cores"].theme.name == "dark" and not a.charts["cores"].dirty
+    generate(app, win, 600, 2)
+    assert not a.done and a.stack.currentWidget() is a.blank and all(b.isEnabled() for b in a.buttons.values())
+
+
+def test_advanced_analysis_can_be_cancelled_or_superseded(app, win):
+    """中止後恢復按鈕、不留下結果；計算途中更換網絡時，舊網絡的結果不採用。"""
+    generate(app, win, 3000)
+    a, s = win.advanced, win.session
+    QTest.mouseClick(a.buttons["removal"], Qt.MouseButton.LeftButton)
+    QTest.mouseClick(a.stop_button, Qt.MouseButton.LeftButton)
+    wait(app, lambda: not a.running)
+    assert not a.done and not ready(s, "removal") and a.buttons["removal"].isEnabled() and a.stack.currentWidget() is a.blank
+    QTest.mouseClick(a.buttons["removal"], Qt.MouseButton.LeftButton)
+    generate(app, win, 600, 2)
+    a.stop()
+    app.processEvents()
+    assert win.session is not s and not a.done and a.running is None and a.stack.currentWidget() is a.blank
+
+
+def test_task_thread_reports_success_and_failure(app):
+    from sminet.gui.worker import TaskThread
+    for work, want in ((lambda progress: [progress(k / 4) for k in range(5)], "完成"), (lambda progress: 1 / 0, "ZeroDivisionError")):
+        seen, out = [], []
+        t = TaskThread(work)
+        t.progressed.connect(seen.append)
+        t.succeeded.connect(lambda: out.append("完成"))
+        t.failed.connect(out.append)
+        t.start()
+        wait(app, lambda: bool(out))
+        t.wait()
+        assert want in out[0] and (seen == [0, 25, 50, 75, 100] if want == "完成" else not seen)
 
 
 def test_invalid_parameter_blocks_generation(app, win):

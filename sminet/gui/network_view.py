@@ -65,7 +65,7 @@ class Painter:
     """畫布上共用的繪圖元件：連線、人與場所。使用它的類別須是QWidget，並提供session、theme與canvas。"""
 
     def _edge(self, a, b, fixed, faint=False):
-        """畫一條連線；fixed為真時用藍色（固定分身點、緊密接觸或固定連結），否則用橘色（隨機分身點、偶然接觸或隨機連結）。"""
+        """畫一條連線；fixed為真時用藍色（固定分身點、緊密接觸或固定往來），否則用橘色（隨機分身點、偶然接觸或隨機往來）。"""
         c = QColor(self.theme.series[0] if fixed else self.theme.series[1])
         c.setAlphaF(0.28 if faint else 0.75)
         self.canvas.scene().addLine(a.x(), a.y(), b.x(), b.y(), QPen(c, 1.0 if faint else 2.0)).setZValue(0)

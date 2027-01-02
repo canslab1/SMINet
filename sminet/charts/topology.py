@@ -18,24 +18,28 @@ def graphs(s):
     return once(s, "graphs", make)
 
 
-def neighbour_degree(A, d, bins=24):
-    """鄰居的平均度對度的關係：每個節點先求其鄰居的度的平均，再依節點自己的度分組平均。
+def by_degree(d, y, bins=24):
+    """依節點的度分組，求各組y的平均。度相近的節點以對數等距的區間合併，區間的端點取整數；度為0的節點不計入。
 
-    度相近的節點以對數等距的區間合併，區間的端點取整數；度為0的節點沒有鄰居，不計入。
-    回傳每個區間一列的表：度的下界與上界、節點數、節點的平均度、鄰居的平均度。
+    回傳每個區間一列的表：度的下界與上界、節點數、節點的平均度、y的平均（欄名為「平均」）。沒有節點的區間不列出。
     """
-    A = A.tocoo()
-    total = np.bincount(A.row, weights=d[A.col], minlength=len(d)) + np.bincount(A.col, weights=d[A.row], minlength=len(d))      # 各節點的鄰居的度的總和
     ok = d > 0
     rows = []
     if ok.any():
-        x, y = d[ok], total[ok] / d[ok]
+        x, y = d[ok], np.asarray(y, float)[ok]
         edge = np.unique(np.round(np.geomspace(1, x.max() + 1, bins + 1)).astype(np.int64))
         which = np.searchsorted(edge, x, side="right") - 1
         for k in np.unique(which):
             m = which == k
             rows.append((int(edge[k]), int(edge[k + 1]) - 1, int(m.sum()), float(x[m].mean()), float(y[m].mean())))
-    return pd.DataFrame(rows, columns=["度的下界", "度的上界", "節點數", "平均度", "鄰居的平均度"])
+    return pd.DataFrame(rows, columns=["度的下界", "度的上界", "節點數", "平均度", "平均"])
+
+
+def neighbour_degree(A, d, bins=24):
+    """鄰居的平均度對度的關係：每個節點先求其鄰居的度的平均，再依節點自己的度分組平均（見by_degree）。度為0的節點沒有鄰居，不計入。"""
+    A = A.tocoo()
+    total = np.bincount(A.row, weights=d[A.col], minlength=len(d)) + np.bincount(A.col, weights=d[A.row], minlength=len(d))      # 各節點的鄰居的度的總和
+    return by_degree(d, total / np.maximum(d, 1), bins).rename(columns={"平均": "鄰居的平均度"})
 
 
 def uncorrelated(d):
