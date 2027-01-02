@@ -1068,7 +1068,7 @@ def references():
         m = [x for x in src if x.startswith(k)]
         assert len(m) == 1, (k, len(m))
         out += m
-    return "\n\n".join(sorted(out, key=lambda x: x.lower().replace("á", "a").replace("(n.d.", "(0")))      # APA：無日期者排在有日期者之前
+    return "\n\n".join(sorted(out, key=lambda x: x.lower().replace("á", "a").replace("(n.d.", "(0").replace("& ", "")))      # APA：無日期者排在有日期者之前；作者之間的&不參與排序
 
 
 def fill():

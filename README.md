@@ -906,9 +906,9 @@ Guillaume, J.-L., & Latapy, M. (2006). Bipartite graphs as models of complex net
 
 Hagberg, A. A., Schult, D. A., & Swart, P. J. (2008). Exploring network structure, dynamics, and function using NetworkX. In G. Varoquaux, T. Vaught, & J. Millman (Eds.), *Proceedings of the 7th Python in Science Conference* (pp. 11–15). https://doi.org/10.25080/TCWV9851
 
-Huang, C.-Y., Sun, C.-T., Hsieh, J.-L., & Lin, H. (2004). Simulating SARS: Small-world epidemiological modeling and public health policy assessments. *Journal of Artificial Societies and Social Simulation, 7*(4), Article 2. https://www.jasss.org/7/4/2.html
-
 Huang, C.-Y., Sun, C.-T., Hsieh, J.-L., Chen, Y.-M. A., & Lin, H. (2005). A novel small-world model: Using social mirror identities for epidemic simulations. *SIMULATION, 81*(10), 671–699. https://doi.org/10.1177/0037549705061519
+
+Huang, C.-Y., Sun, C.-T., Hsieh, J.-L., & Lin, H. (2004). Simulating SARS: Small-world epidemiological modeling and public health policy assessments. *Journal of Artificial Societies and Social Simulation, 7*(4), Article 2. https://www.jasss.org/7/4/2.html
 
 Kraay, A. N. M., Hayashi, M. A. L., Hernandez-Ceron, N., Spicknall, I. H., Eisenberg, M. C., Meza, R., & Eisenberg, J. N. S. (2018). Fomite-mediated transmission as a sufficient pathway: A comparative analysis across three viral pathogens. *BMC Infectious Diseases, 18*(1), Article 540. https://doi.org/10.1186/s12879-018-3425-x
 
