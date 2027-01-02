@@ -4,7 +4,7 @@ r"""生成程序 G-01～G-13、抽樣算子 D-10～D-13 與前置條件 F-1～F-
 
 閱讀次序：
     generate          對外的入口；先呼叫backbone，再呼叫g_attach
-    └ backbone        依表4第1至15列，逐一呼叫下列函式
+    ├ backbone        依表4第1至15列，逐一呼叫下列函式
       ├ g_ages              G-01  年齡與機構住民
       ├ g_students          G-04  就學、學制、住宿與安親補習班
       ├ g_households        G-02  家庭規模
@@ -24,6 +24,26 @@ r"""生成程序 G-01～G-13、抽樣算子 D-10～D-13 與前置條件 F-1～F-
 
 共用的程式變數（各函式的「符號對照」不再重複）：
     p為參數ϑ；N為人口；seed為亂數種子；陣列的第i個元素屬於第i人或第e個場所，編號自0起。
+
+在步驟之間傳遞的變數：每個變數只在產生它的函式說明一次，使用它的函式不再重複。以下依產生的次序列出。
+    g_ages          g：年齡組；inst：機構住民的居住型別，其他人為-1
+    g_students      stu：是否為學生；level：學制，非學生為-1；dorm：是否為住宿生；cram：是否參加安親班或補習班
+    backbone        housed：是否住在家庭中，即既非住宿生也非機構住民
+    g_households    size：各戶人數，其次序即家庭的編號
+    g_homes         home：每人的家庭編號，不住在家庭者為-1
+    g_employment    r：角色，就業者暫為-1；emp：是否為就業者；care：送托幼兒與日照長者的場所型別，其他人為-1
+    g_units         kind、count：各單元的型別與在籍成員數；at：每人在標籤0、1、2的單元編號，沒有者為-1；
+                    te、cg：導師、照顧與補教人員的編號；sit：送居家托育的幼兒所屬的保母家序號；wards：各保母家的受托幼兒數
+    g_venues        vs、vC、vQ：開放場所的型別、容量與職位數
+    g_operators     nanny、keeper、maker：保母、家庭商店經營者與居家工作室經營者的編號
+    g_fieldworkers  r：全部確定的角色
+    g_fixed_count   f：在籍固定分身點數；backbone在g_outing之後改為當天的固定分身點數
+    g_departments   team：各部門的規模
+    g_premises      moved：移入家庭的開放場所與部門，在「全部開放場所、全部部門」這個排列中的位置
+    g_posts         posts：在籍的職位，即[(人, 職場的位置, 標籤)]
+    g_outing        o：當天是否外出
+    g_random_count  k：隨機分身點的目標數
+    generate        w：backbone回傳的網絡，只含固定分身點；g_attach據此加入隨機分身點
 """
 from __future__ import annotations
 import math
@@ -379,7 +399,7 @@ def g_employment(p, g, inst, home, size, stu, seed):
     alone = np.r_[size, 0][home] == 1                     # 是否住在單人戶；home為-1者（住宿生與機構住民）對應末尾補上的0，恆為假
     care = np.full(len(g), -1)
     kid, old = rest & (g == 0), rest & (g == ELDER) & ~alone
-    care[kid & (u[1] < p.nursery_p + p.sitter_p)] = SITTER
+    care[kid & (u[1] < p.nursery_p + p.sitter_p)] = SITTER      # 先把較寬的區間全部標為居家托育，下一行再把其中屬於托嬰中心的一段改回來
     care[kid & (u[1] < p.nursery_p)] = NURSERY            # 〈$u^{(5b)}_i<p^{\text{nur}}$者送托嬰中心，$p^{\text{nur}}\le u^{(5b)}_i<p^{\text{nur}}+p^{\text{sit}}$者送居家托育〉
     care[old & (u[1] < p.daycare_p)] = DAYCARE            # 〈$u^{(5b)}_i<p^{\text{day}}$者為DC〉
     r[kid] = np.where(care[kid] >= 0, NU, CH)
@@ -414,7 +434,7 @@ def g_units(p, g, inst, level, dorm, cram, care, emp, seed):
         x ↔ $n_t$：某一組的成員，個數為n_t
         m ↔ $m_t$：該組的單元數
         kind、count：各單元的型別與在籍成員數（不含負責人）
-        at：at[a][i]為第i人標籤a的單元編號，沒有者為-1；at[0]為宿舍、長照與矯正機關，at[1]為班級與照顧單元，at[2]為安親補習班
+        at：at[a][i]為第i人標籤a的單元編號，沒有者為-1；at[0]為宿舍、長照與矯正機關，at[1]為班級與照顧單元（負責人則為其負責的單元，可以是長照、矯正機關或安親補習班的單元），at[2]為安親補習班
         lead：負責人的編號，依單元次序排列；前面是各班導師，其後是其他單元的照顧與補教人員
         sit：送居家托育的幼兒所屬的保母家序號，自0起，其他人為-1
         wards：各保母家的受托幼兒數，個數為$K_{\text{N}}$
@@ -489,16 +509,16 @@ def g_fixed_count(p, r, cram, seed):
     └─
 
     符號對照：
-        f ↔ $f^\ast_i$：在籍固定分身點數
+        f ↔ $f^\ast_i$：在籍固定分身點數；迴圈內尚未計入x_i，回傳時才加上
         cram ↔ $x_i$：學生是否參加安親班或補習班；其他角色恆為假
-    回傳f。同一角色的分布相同，因此逐角色一次抽取。
+    回傳f + cram。同一角色的分布相同，因此逐角色一次抽取。
     """
     u = stream(seed, 8).random(len(r))
     f = np.empty(len(r), dtype=int)
     for a in range(NR):
         x = r == a
         f[x] = p.f_lo[a] + inv(dtn_weights(p.mu[a], p.sd[a], p.f_lo[a], p.f_hi[a]), u[x])      # 〈$f^\ast_i=\ell_{r_i}+\text{Inv}\bigl(\text{DTN}(\mu_{r_i},\sigma_{r_i};\ell_{r_i},h_{r_i}),u^{(8)}_i\bigr)+x_i$〉
-    return f + cram
+    return f + cram                                       # 加上x_i，至此才是完整的在籍固定分身點數
 
 
 @spec("G-09")
@@ -668,7 +688,7 @@ def g_posts(p, r, f, s, left, own, seed):
     work = np.isin(r, (WK, FW))
     order = [(i, 2) for i in np.flatnonzero((r == TE) & (f == 3))]      # 〈教師之$\lambda=2$、上班族與業務員之$\lambda=1$、上班族之$\lambda=2$〉
     order += [(i, 1) for i in np.flatnonzero(work & (f >= 2))]          # 每一批內依人的編號遞增
-    order += [(i, 2) for i in np.flatnonzero(work & (f == 3))]
+    order += [(i, 2) for i in np.flatnonzero(work & (f == 3))]          # 業務員沒有第二固定分身點（表2；V-03），f不會是3，故這一批只有上班族
     u = stream(seed, 11).random(len(order))               # 〈逐一指派（亂數流11）〉
     first, out = {}, []
     for (i, lab), x in zip(order, u):
@@ -762,6 +782,7 @@ def g_attach(p, w, seed, trace=None, progress=None):
     └─
 
     符號對照：
+        w：backbone回傳的網絡，只含固定分身點；本函式只讀取，不改動它
         i_, j_ ↔ $(i,j)$：第v次造訪屬於第i_[v]人的第j_[v]個隨機分身點，依字典序編號
         n ↔ $n_e$：各場所當下已有的人數，隨指派即時更新
         m ↔ $n^{\text{B}}_e$：各場所當下的對外人數，不計營業家庭中經營者以外的同住者
@@ -864,7 +885,7 @@ def backbone(p, N, seed):
     ht[host], ht[home[nanny]] = ws[moved], SITTER
     hC[host] += wC[moved] - 1                             # 減1是因為經營者同時是同住者與工作者（G-13）
     hQ[host] += wQ[moved] - 1
-    hC[home[nanny]] += wards
+    hC[home[nanny]] += wards                              # 保母家的容量與名額為同住人數加上受托幼兒數（G-13）；第x名保母對應wards的第x項
     hQ[home[nanny]] += wards
     # 場所編號（亂數約定第4項）：家庭、各單元、開放場所、部門；移入家庭者不另編號，place為各職場的場所編號
     stay = np.setdiff1d(np.arange(len(ws)), moved)
