@@ -8,7 +8,8 @@ from networkx.algorithms import bipartite
 from sminet.analysis.graph import local_clustering, pair_distances, sample_clustering
 from sminet.analysis.session import run
 from sminet.charts import LIGHT
-from sminet.charts.projection import SIDES, build, draw_degree, layout, neighbourhood, neighbours, place_components
+from sminet.charts.figures import draw_degree
+from sminet.charts.projection import SIDES, build, layout, neighbourhood, neighbours, place_components
 from sminet.core.params import Params
 
 

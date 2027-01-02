@@ -8,7 +8,8 @@ from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox, QSplitter, QTextBrowser, QVBoxLayout, QWidget
 from ..analysis.graph import local_clustering
-from ..charts.projection import SIDES, build, draw_degree, layout, neighbourhood, neighbours
+from ..charts.figures import draw_degree
+from ..charts.projection import SIDES, build, layout, neighbourhood, neighbours
 from ..core.params import BANDS, CATEGORY, CATEGORY_ZH, OPEN, ROLE_ZH
 from ..core.structure import place_name
 from .network_view import KINDS, Canvas, Painter

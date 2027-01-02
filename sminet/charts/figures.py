@@ -1,15 +1,18 @@
-"""網絡驗證圖表：四頁共22張。每張圖同時回傳數據表與滑鼠提示點。"""
+"""網絡圖表：五頁共28張。前四頁是驗證圖表，第五頁呈現混合型態；另有關係圖分頁所用的度分布。每張圖同時回傳數據表與滑鼠提示點。"""
 from __future__ import annotations
 from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
+from matplotlib.colors import LinearSegmentedColormap, PowerNorm
 from matplotlib.ticker import FuncFormatter, NullFormatter, PercentFormatter
 from ..core.generator import dtn_pmf, pl_pmf
-from ..core.params import (BANDS, BUSINESS, BUSINESS_ZH, CH, CRAM, DAYCARE, DC, DEPT, DORM, EL, FW, HOME, IN, JAIL, LTC, NONE, NR, NU, NURSERY, OPEN, ROLE_ZH, SITTER, ST, TYPE_ZH, WK)
+from ..core.params import (BANDS, BUSINESS, BUSINESS_ZH, CATEGORY_ZH, CH, CRAM, DAYCARE, DC, DEPT, DORM, EL, FW, HOME, IN, JAIL, LTC, NONE, NR, NU, NURSERY, OPEN, ROLE_ZH, SITTER, ST, TYPE_ZH, WK)
 from ..core.structure import kmax, place_name, public_capacity, public_count, public_type, resident_count, visit_target
 from ..analysis.graph import sample_clustering
+from .mixing import KINDS, age_mixing, place_mixing, settings
+from .projection import SIDES
 
-PAGES = {"degree": "度分布驗證", "people": "人口與場所驗證", "mechanism": "機制驗證", "contact": "接觸結構"}
+PAGES = {"degree": "度分布驗證", "people": "人口與場所驗證", "mechanism": "機制驗證", "contact": "接觸結構", "mixing": "混合型態"}
 MAX_POINTS = 1500       # 散布圖最多繪製的點數；超過時隨機抽樣並於副標題註明
 
 
@@ -530,8 +533,98 @@ def _family(ax, s, t):
     return Panel(title, ax, pd.DataFrame(rows, columns=["家庭", "d", "Pr(D≥d)"]), pts)
 
 
+# ---------------- 第五頁：混合型態 ----------------
+def _heat(ax, t, M, color, annotate=False):
+    """熱圖：M[y, x]為格子的值，數值愈大顏色愈深，由底色漸變到color。色階取平方根，讓較小的數值也看得出差異；annotate為真時在格子內標出數值。"""
+    top = max(float(M.max()), 1e-9)
+    norm = PowerNorm(0.5, vmin=0, vmax=top)
+    ax.imshow(M, origin="lower", cmap=LinearSegmentedColormap.from_list("sminet", [t.surface, color]), norm=norm, aspect="auto")
+    ax.grid(False)
+    bar = ax.figure.colorbar(ax.images[0], ax=ax, fraction=0.046, pad=0.02, use_gridspec=False)      # 另建格線規格的色條含有高度為0的列，與draw_page的自動排版不相容
+    bar.ax.tick_params(colors=t.ink2, labelsize=7.5, length=2, width=0.8)
+    bar.outline.set_visible(False)
+    if annotate:
+        for (y, x), v in np.ndenumerate(M):
+            ax.text(x, y, f"{v:.1f}", ha="center", va="center", fontsize=8.5, color=t.surface if norm(v) > 0.55 else t.ink)
+
+
+def _age_heat(ax, s, t, kind, color):
+    """年齡別接觸矩陣的熱圖；kind為mixing.KINDS之一。橫軸為本人的年齡組，縱軸為接觸對象的年齡組。"""
+    M, K, title = age_mixing(s)[0][kind], len(BANDS), f"年齡別接觸矩陣：{kind}"
+    _style(ax, t, title, f"平均每人當天接觸的人數；最大{M.max():.1f}人", "本人的年齡組", "接觸對象的年齡組", "both")
+    _heat(ax, t, M.T, color)
+    ax.set_xticks(range(K), BANDS, rotation=90, fontsize=7)
+    ax.set_yticks(range(K), BANDS, fontsize=7)
+    a, b = (x.ravel() for x in np.indices((K, K)))
+    table = pd.DataFrame(M, columns=[f"對象{x}歲" for x in BANDS])
+    table.insert(0, "本人的年齡組", BANDS)
+    return Panel(title, ax, table, [(a, b, [f"本人{BANDS[i]}歲、對象{BANDS[j]}歲：平均{M[i, j]:.2f}人" for i, j in zip(a, b)])])
+
+
+def _age_all(ax, s, t):
+    """呈現D-08：全部接觸的年齡別接觸矩陣。"""
+    return _age_heat(ax, s, t, KINDS[0], t.ink)
+
+
+def _age_close(ax, s, t):
+    """呈現D-08：緊密接觸的年齡別接觸矩陣，即熟識者之間的接觸。"""
+    return _age_heat(ax, s, t, KINDS[1], t.series[0])
+
+
+def _age_casual(ax, s, t):
+    """呈現D-08：偶然接觸的年齡別接觸矩陣，即非熟識者之間的接觸。"""
+    return _age_heat(ax, s, t, KINDS[2], t.series[1])
+
+
+def _age_degree(ax, s, t):
+    """呈現D-09：各年齡組的平均接觸度，分為緊密接觸與偶然接觸；兩者分別是年齡別接觸矩陣各列的和。"""
+    (M, n), title = age_mixing(s), "各年齡組的平均接觸度"
+    close, casual = M[KINDS[1]].sum(1), M[KINDS[2]].sum(1)
+    x = np.arange(len(BANDS))
+    _style(ax, t, title, f"全體平均{s.degree.mean():.1f}人", "年齡組", "平均接觸人數")
+    ax.bar(x, close, width=0.62, color=t.series[0], edgecolor=t.surface, linewidth=1.5, label=KINDS[1], zorder=2)
+    ax.bar(x, casual, width=0.62, bottom=close, color=t.series[1], edgecolor=t.surface, linewidth=1.5, label=KINDS[2], zorder=2)
+    ax.set_xticks(x, BANDS, rotation=90, fontsize=7.5)
+    ax.set_ylim(0, max(float((close + casual).max()), 1e-9) * 1.22)
+    _legend(ax, t, loc="upper right", ncols=2)
+    tip = [f"{g}歲（{k:,}人）：緊密{a:.1f}人、偶然{b:.1f}人" for g, k, a, b in zip(BANDS, n, close, casual)]
+    return Panel(title, ax, pd.DataFrame({"年齡組": BANDS, "人數": n, KINDS[1]: close, KINDS[2]: casual, "合計": close + casual}),
+                 [(x, close / 2, tip), (x, close + casual / 2, tip)])
+
+
+def _settings(ax, s, t):
+    """呈現D-08：接觸發生在哪一類場所。長條為各類的接觸對占全部接觸對的比例；一對接觸可以同時屬於數類，因此各類相加可以超過100%。"""
+    df, title, total = settings(s), "接觸的場合", max(1, s.contacts.nnz)
+    close, casual = df["緊密接觸"].to_numpy() / total, df["偶然接觸"].to_numpy() / total
+    multi = s.contacts.nnz - int(df["只來自這一類的對數"].sum())
+    x = np.arange(len(df))
+    _style(ax, t, title, f"占全部{s.contacts.nnz:,}對接觸的比例；{multi / total:.2%}的接觸對同時屬於兩類以上", "共同場所的類別", "占接觸對的比例")
+    ax.bar(x, close, width=0.5, color=t.series[0], edgecolor=t.surface, linewidth=1.5, label=KINDS[1], zorder=2)
+    ax.bar(x, casual, width=0.5, bottom=close, color=t.series[1], edgecolor=t.surface, linewidth=1.5, label=KINDS[2], zorder=2)
+    for a, v in zip(x, close + casual):
+        ax.annotate(f"{v:.1%}", (a, v), xytext=(0, 3), textcoords="offset points", ha="center", color=t.ink2, fontsize=8.5)
+    ax.set_xticks(x, df["場合"])
+    ax.set_ylim(0, max(float((close + casual).max()), 1e-9) * 1.2)
+    ax.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
+    _legend(ax, t, loc="upper left")
+    tip = [f"{k}：{v:.2%}（緊密{a:,}對、偶然{b:,}對）" for k, v, a, b in zip(df["場合"], close + casual, df["緊密接觸"], df["偶然接觸"])]
+    return Panel(title, ax, df, [(x, close + casual, tip)])
+
+
+def _place_links(ax, s, t):
+    """呈現場所類別之間的連結：一個場所平均與幾個各類的場所有共同的人（定義見projection）。數據表為依場所型別的明細。"""
+    (M, n, detail), K, title = place_mixing(s), len(CATEGORY_ZH), "場所類別之間的連結"
+    _style(ax, t, title, "平均每個場所相鄰的各類場所數；相鄰即當天有共同的人", "場所的類別", "相鄰場所的類別", "both")
+    _heat(ax, t, M.T, t.ink2, annotate=True)
+    ax.set_xticks(range(K), [f"{c}\n{k:,}個" for c, k in zip(CATEGORY_ZH, n)], fontsize=8)
+    ax.set_yticks(range(K), CATEGORY_ZH, fontsize=8)
+    a, b = (x.ravel() for x in np.indices((K, K)))
+    return Panel(title, ax, detail, [(a, b, [f"每個{CATEGORY_ZH[i]}的場所平均相鄰{M[i, j]:.2f}個{CATEGORY_ZH[j]}的場所" for i, j in zip(a, b)])])
+
+
 LAYOUT = {"degree": (_fixed, _visits, _capacity, _contact), "people": (_age, _household, _outing, _team, _roles, _survey),
-          "mechanism": (_places, _attach, _occupancy, _lock, _cutoff, _time), "contact": (_by_role, _super, _family, _biggest, _cluster, _business)}
+          "mechanism": (_places, _attach, _occupancy, _lock, _cutoff, _time), "contact": (_by_role, _super, _family, _biggest, _cluster, _business),
+          "mixing": (_age_all, _age_close, _age_casual, _age_degree, _settings, _place_links)}
 
 
 def draw_page(fig, page, session, theme):
@@ -542,3 +635,23 @@ def draw_page(fig, page, session, theme):
     out = [f(ax, session, theme) for f, ax in zip(LAYOUT[page], axes.ravel())]
     fig.set_layout_engine("constrained", w_pad=0.18, h_pad=0.16, wspace=0.04, hspace=0.06)
     return out
+
+
+# ---------------- 關係圖分頁：度分布 ----------------
+def draw_degree(fig, pr, theme):
+    """在matplotlib圖形上繪製度的互補累積分布：全部的邊、藍色邊與橘色邊各一條，都以全部節點為分母。"""
+    fig.clear()
+    fig.set_facecolor(theme.surface)
+    ax = fig.subplots()
+    _, node, b, o, deg, _ = SIDES[pr.side]
+    d = pr.degree
+    _style(ax, theme, f"{deg}：互補累積分布", f"占全部{node}的比例；平均{d.mean():.1f}，最大{int(d.max()):,}", f"{deg} d", "Pr(D ≥ d)", "both")
+    for name, x, c in (("全部", d, theme.ink), (b, pr.blue_degree, theme.series[0]), (o, d - pr.blue_degree, theme.series[1])):
+        if (x > 0).any():
+            v, y = _ccdf(x[x > 0])
+            ax.plot(v, y * (x > 0).mean(), color=c, linewidth=2, label=name, zorder=3)
+    if ax.lines:
+        _plain_log(ax, "xy")
+        _legend(ax, theme, loc="lower left")
+    fig.set_layout_engine("constrained")
+    return ax

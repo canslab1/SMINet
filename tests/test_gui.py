@@ -1,5 +1,6 @@
 """介面：以離螢幕方式實際點選操作。"""
 import time
+import pandas as pd
 import pytest
 
 pytest.importorskip("PySide6")
@@ -107,6 +108,27 @@ def test_relation_views(app, win):
         win.set_scheme("light")
     generate(app, win, 600, 2)                            # 更換網絡：重新計算，並清除瀏覽紀錄
     assert v.projection is not pr and v.projection.side == "E" and not v.history and not v.back.isEnabled()
+
+
+def test_summary_tables(app, win, tmp_path):
+    """摘要表：分頁顯示時才計算，可匯出CSV；只換外觀時不重算。"""
+    generate(app, win)
+    t = win.tables
+    assert t.dirty and not t.frames
+    win.tabs.setCurrentWidget(t)
+    app.processEvents()
+    role, place = t.frames["role"], t.frames["place"]
+    assert not t.dirty and t.tables["role"].rowCount() == len(role) == 14 and t.tables["place"].rowCount() == len(place) > 5
+    assert t.tables["role"].item(13, 0).text() == "全體" and t.tables["role"].item(13, 1).text() == "600"
+    for key, df in t.frames.items():
+        path = tmp_path / f"{key}.csv"
+        t.export(key, path)
+        back = pd.read_csv(path)
+        assert path.read_bytes()[:3] == b"\xef\xbb\xbf" and list(back.columns) == list(df.columns) and len(back) == len(df)
+    win.set_scheme("dark")
+    assert t.frames["role"] is role and not t.dirty
+    generate(app, win, 600, 2)
+    assert t.frames["role"] is not role and t.tables["role"].item(13, 1).text() == "600"
 
 
 def test_invalid_parameter_blocks_generation(app, win):

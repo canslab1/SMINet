@@ -1,4 +1,4 @@
-"""單模投影：接觸關係圖（人）與場所關係圖（場所）的統計、鄰域子圖與度分布。只供介面與圖表顯示，不改變網絡，也不屬於規範的條文。
+"""單模投影：接觸關係圖（人）與場所關係圖（場所）的統計與鄰域子圖；度分布由figures的draw_degree繪製。只供介面與圖表顯示，不改變網絡，也不屬於規範的條文。
 
 二分網絡的兩側各有一個單模投影：
     接觸關係圖  節點為人。兩人同一天連結至少一個共同場所即相連，也就是接觸圖（D-08）；邊的權重為共同場所數。
@@ -18,7 +18,6 @@ from scipy.sparse.csgraph import connected_components
 from ..analysis.graph import sample_clustering, sample_distances
 from ..core.params import CATEGORY, CATEGORY_ZH
 from ..core.relations import contact_degree
-from .figures import _ccdf, _legend, _plain_log, _style
 
 # 各投影的用語：(分頁名稱, 節點, 藍色邊, 橘色邊, 度的名稱, 權重的名稱)
 SIDES = {"P": ("接觸關係圖", "人", "緊密接觸", "偶然接觸", "接觸度", "共同場所數"),
@@ -67,7 +66,9 @@ def _stats(side, A, blue, d, blue_d, density, parts, giant, c, far, n_c, n_far, 
     mean = lambda x: float(x.mean()) if len(x) else math.nan
     return dict([(f"節點數（{node}）", len(d)), ("邊數", int(A.nnz)), (f"　{b}的邊數", int(blue.nnz)), (f"　{o}的邊數", int(A.nnz - blue.nnz)), ("密度", density),
                  (f"平均度（{deg}）", mean(d)), (f"　{b}的平均", mean(blue_d)), (f"　{o}的平均", mean(d - blue_d)),
-                 ("度的中位數", float(np.median(d))), ("最大度", int(d.max())), *middle,
+                 ("度的中位數", float(np.median(d))), ("最大度", int(d.max())),
+                 ("度的變異係數", float(d.std() / d.mean()) if d.mean() > 0 else math.nan),
+                 ("度的異質性 ⟨d²⟩/⟨d⟩", float((d.astype(float) ** 2).mean() / d.mean()) if d.mean() > 0 else math.nan), *middle,
                  ("連通分量數", parts), ("最大連通分量占全部節點的比例", giant),
                  ("平均群聚係數（抽樣）", c), ("同密度隨機圖的群聚係數", density), ("平均路徑長度（抽樣）", far[0]), ("最大距離（抽樣）", far[1]),
                  ("同規模隨機圖的平均路徑長度 ln n/ln⟨d⟩", ln), ("度同配係數", assortativity(A, d)),
@@ -152,22 +153,3 @@ def layout(nodes, edges, seed=1):
     G.add_edges_from((a, b, {"pull": (0.1 if other(a, b) in grouped else 1.0) if v in (a, b) else 2.0 if k else 1.0}) for a, b, _, k in edges)
     pos = nx.spring_layout(G, weight="pull", seed=seed, iterations=120, k=2.2 / math.sqrt(len(G)))
     return {v: (float(x), float(y)) for v, (x, y) in pos.items()}
-
-
-def draw_degree(fig, pr, theme):
-    """在matplotlib圖形上繪製度的互補累積分布：全部的邊、藍色邊與橘色邊各一條，都以全部節點為分母。"""
-    fig.clear()
-    fig.set_facecolor(theme.surface)
-    ax = fig.subplots()
-    _, node, b, o, deg, _ = SIDES[pr.side]
-    d = pr.degree
-    _style(ax, theme, f"{deg}：互補累積分布", f"占全部{node}的比例；平均{d.mean():.1f}，最大{int(d.max()):,}", f"{deg} d", "Pr(D ≥ d)", "both")
-    for name, x, c in (("全部", d, theme.ink), (b, pr.blue_degree, theme.series[0]), (o, d - pr.blue_degree, theme.series[1])):
-        if (x > 0).any():
-            v, y = _ccdf(x[x > 0])
-            ax.plot(v, y * (x > 0).mean(), color=c, linewidth=2, label=name, zorder=3)
-    if ax.lines:
-        _plain_log(ax, "xy")
-        _legend(ax, theme, loc="lower left")
-    fig.set_layout_engine("constrained")
-    return ax
