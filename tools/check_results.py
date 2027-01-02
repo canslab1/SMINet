@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import math
 import sys
 import tokenize
 from decimal import ROUND_HALF_UP, Decimal
@@ -145,6 +146,18 @@ def phrases(V, M, R, S):
         f"由{ends(g)[0]}增為{ends(g)[1]}時，平均接觸度由{r(low(g, mean))}人增為{r(high(g, mean))}人", f"由{ends(a)[1]}降為{ends(a)[0]}時，由{r(high(a, mean))}人增為{r(low(a, mean))}人",
         f"由29人改為99人時，平均緊密接觸度由{r(team['29'][close][0], 1)}人增為{r(team['99'][close][0], 1)}人", f"大型型別的權重改為{ends(w)[0]}至{ends(w)[1]}倍時，平均數的變動約為{r(100 * move)}%",
         f"獨居老人占人口約{r(100 * sum(alone) / len(alone))}%")
+    # ---- 供傳播模擬使用：該節重述第10節與人口規模分析的數字，因此同樣核對 ----
+    size, here = R["規模"], str(R["人口"])
+    rel = lambda n, k: size[n][k][0] / size[here][k][0]
+    larger, smaller = [n for n in size if int(n) > int(here)], sorted((n for n in size if int(n) < int(here)), key=int, reverse=True)
+    top = max(larger, key=int)
+    drift = max(abs(rel(n, k) - 1) for n in larger for k in (mid, close, "最大連通群體"))
+    need = (1.96 * base[mean]["標準差"] / (0.02 * base[mean]["平均"])) ** 2      # 95%信賴區間的半寬為平均數的2%時所需的網絡數
+    add("## 供傳播模擬使用", f"{nets}，接觸度的平均數為{r(base[mean]['平均'], 1)}人，中位數為{r(base[mid]['平均'], 1)}人",
+        f"人口由{r(here)}人增為{r(top)}人時，接觸度的中位數、緊密接觸度與連通程度的變化都在{math.ceil(100 * drift)}%以內，平均接觸度增加{r(100 * (rel(top, mean) - 1))}%",
+        "，".join(f"{r(n)}人時{'' if i else '平均接觸度'}低{r(100 * (1 - rel(n, mean)))}%" for i, n in enumerate(smaller)),
+        f"在網絡之間的標準差為{r(base[mean]['標準差'], 1)}人", f"約需{r(need)}個網絡",
+        f"由{ends(g)[0]}增為{ends(g)[1]}時，平均接觸度由{r(low(g, mean))}人增為{r(high(g, mean))}人")
     return out
 
 
