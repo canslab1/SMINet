@@ -98,7 +98,14 @@ def assign(blocks, tall, start):
                 room -= need
                 put.append((k, place))
                 queue.pop(0)
-        here = [i for i, c in enumerate(start) if s - 1 <= c < s + room - 24]      # 由本頁開始的段落
+        begun = lambda: [i for i, c in enumerate(start) if s - 1 <= c < s + room - 24]      # 由本頁開始的段落
+        here = begun()
+        while put and not here and s <= start[-1]:        # 本頁剩下的版面沒有段落由此開始，圖表無處錨定：把最後排入的圖表留到下一頁
+            k = put.pop()[0]
+            queue.insert(0, next(b for b in blocks if b[0] == k))
+            room += tall[k] + gap
+            here = begun()
+        here = here or [len(start) - 1]                    # 正文已經結束：錨定於最後一段
         for j, (k, place) in enumerate(put):
             out.append([k, place, here[min(j, len(here) - 1)]])
         s += room
