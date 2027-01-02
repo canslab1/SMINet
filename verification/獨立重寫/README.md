@@ -4,7 +4,7 @@
 
 | 檔案 | 語言 | 撰寫者所讀的文字 | 檢驗的程度 |
 |:--|:--|:--|:--|
-| `statistical.js` | JavaScript | `docs/模型與方法.md`的初稿 | 統計相同；結果為`statistical.json` |
+| `statistical.js` | JavaScript | 本模型的一份2,000字說明（已不在本專案中） | 統計相同；結果為`statistical.json` |
 | `exact.py` | Python與NumPy | `docs/論文/模型與方法.md`的初稿 | 逐一相同；`compare.py`的結果為`exact.json` |
 
-兩份初稿都含有基準值；代理被要求不得據以調整程式。`exact.py`原本在步驟16採用另一種候選場所次序，因為初稿沒有寫明；改為正確的次序（`order16="place"`）後，全部案例逐一相同。論文已補上這項規定。
+兩份文字都含有基準值；代理被要求不得據以調整程式。`exact.py`原本在步驟16採用另一種候選場所次序，因為論文的初稿沒有寫明；改為正確的次序（`order16="place"`）後，全部案例逐一相同。論文已補上這項規定。

@@ -5,11 +5,13 @@
       python tools/build_paper.py 文件       只填表並輸出PDF
 """
 import json
+import math
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import warnings
 from functools import lru_cache
 from multiprocessing import Pool
 from pathlib import Path
@@ -33,6 +35,7 @@ from sminet.analysis.graph import sample_clustering, sample_distances  # noqa: E
 from sminet.charts.advanced import FRACTIONS, ORDERS, TARGET, cores, removal  # noqa: E402
 from sminet.charts.figures import attachment_kernel  # noqa: E402
 from sminet.charts.mixing import settings  # noqa: E402
+from sminet.charts.policy import DEFAULT, POLICIES, masks, measure  # noqa: E402
 from sminet.charts.projection import assortativity, components, giant, place_links  # noqa: E402
 from sminet.charts.theme import LIGHT, setup_fonts  # noqa: E402
 from sminet.core import relations  # noqa: E402
@@ -196,7 +199,7 @@ def fig_population(networks=24):
     ax.yaxis.set_major_formatter(PERCENT)
     ax.legend(frameon=False, fontsize=9.3, loc="upper left", ncol=2)
     save(fig, "population")
-    keep("population", f"生成結果為{networks}個10,000人的網絡，由sminet以預設參數生成，種子為0至{networks - 1}；官方年齡分布為表21的q^age", ("占總人口的比率", ("年齡組", "官方年齡分布", "學生", "就業者", "未就學也未就業", "機構住民"), [(s, x[i], *T[i]) for i, s in enumerate(BANDS)]))
+    keep("population", f"生成結果為{networks}個10,000人的網絡，由sminet以預設參數生成，種子為0至{networks - 1}；官方年齡分布為表23的q^age", ("占總人口的比率", ("年齡組", "官方年齡分布", "學生", "就業者", "未就學也未就業", "機構住民"), [(s, x[i], *T[i]) for i, s in enumerate(BANDS)]))
 
 
 def fig_household(networks=24):
@@ -527,7 +530,7 @@ def fig_outing(networks=24):
     c.yaxis.set_major_formatter(PERCENT)
     c.legend(frameon=False, fontsize=9, title="點為生成結果，線為設定", title_fontsize=8.6)
     save(fig, "outing")
-    keep("outing", f"(a)為表21的外出率，由MOTC（2021, 2023）換算或為假設；(b)依表22的時間權重計算；(c)的生成結果為{networks}個10,000人的網絡，由sminet以預設參數生成，種子為0至{networks - 1}", ("(a) 當天外出率", ("角色", "外出率", "依據"), [(s, v, "由調查換算" if i in known else "假設") for i, (s, v) in enumerate(rows)]),
+    keep("outing", f"(a)為表23的外出率，由MOTC（2021, 2023）換算或為假設；(b)依表24的時間權重計算；(c)的生成結果為{networks}個10,000人的網絡，由sminet以預設參數生成，種子為0至{networks - 1}", ("(a) 當天外出率", ("角色", "外出率", "依據"), [(s, v, "由調查換算" if i in known else "假設") for i, (s, v) in enumerate(rows)]),
          ("(b) 一天的時間分配（小時）", ("隨機造訪次數", "住處", "職場", "隨機造訪"), list(zip(k, *y_time))), ("(b) 上限", ("隨機造訪次數的上限",), [(lim,)]), ("(c) 外出者造訪的場所數", ("角色", "住處以外的場所數", "設定的比率", "生成的人數", "生成的比率"), dots))
 
 
@@ -691,7 +694,7 @@ PLAIN = FuncFormatter(lambda v, _: f"{v:g}")
 
 
 def structure(seed):
-    """第3.6節所用的一個網絡的結構量。種子、人口與抽樣方式都與verification/robustness.py的基準網絡相同，因此共有的指標必須與表16一致。"""
+    """第3.6節所用的一個網絡的結構量。種子、人口與抽樣方式都與verification/robustness.py的基準網絡相同，因此共有的指標必須與表18一致。"""
     w, _ = generate(p, N, seed)
     W, K = relations.contacts(w), relations.acquaintance(w)
     d = relations.contact_degree(W)
@@ -817,9 +820,97 @@ def fig_structure():
           "各類場所的平均相鄰場所數", [round(float((np.arange(len(v)) * v).sum() / v.sum()), 2) for v in (pooled([x["類別"][q] for x in S]) for q in range(4))])
 
 
+# ---------------- 政策情境 ----------------
+FIELDS = ("受影響的人數", "取消的人次", "取消的人次占非根分身點的比例", "接觸對數", "平均接觸度", "接觸度的中位數", "緊密接觸度的平均", "度的異質性 ⟨d²⟩/⟨d⟩", "最大連通分量占人口的比例",
+          "未滿15歲的平均接觸度", "15至64歲的平均接觸度", "65歲以上的平均接觸度")      # 圖表層的measure()所回傳的指標，依此次序取用
+SEVEN = "七項同時實施"
+
+
+def scenario(seed):
+    """第3.7節所用的一個網絡在各情境下的接觸結構：不採取措施、14項政策各自實施，以及程式預設勾選的七項同時實施。網絡與第3.6節相同；有隨機成分的政策在每個網絡各抽一次，亂數隨種子而異。"""
+    w, _ = generate(p, N, seed)
+    s = SimpleNamespace(world=w)
+    keep = masks(s, {q.key: q.default for q in POLICIES}, seed)
+    rows = [measure(s, np.ones(len(w.mi), bool)), *(measure(s, keep[q.key]) for q in POLICIES), measure(s, np.logical_and.reduce([keep[k] for k in DEFAULT]))]
+    return np.array([[r[k] for k in FIELDS] for r in rows], float)
+
+
+@lru_cache(maxsize=1)
+def scenarios(networks=400):
+    """networks個基準網絡在各情境下的指標，{指標: 陣列（網絡×情境）}；另含接觸關係的減幅與每取消一個分身點所減少的接觸關係。圖18與表15共用，因此只算一次。"""
+    with Pool() as pool:
+        X = np.array(pool.map(scenario, range(networks), chunksize=2))
+    V = {k: X[:, :, j] for j, k in enumerate(FIELDS)}
+    V["減幅"] = 1 - V["接觸對數"] / V["接觸對數"][:, :1]
+    V["效率"] = (V["接觸對數"][:, :1] - V["接觸對數"]) / np.where(V["取消的人次"] > 0, V["取消的人次"], np.nan)
+    return V
+
+
+def scenario_names(mark=""):
+    """各情境的名稱：編號與表14相同；mark加在七項同時實施之前。"""
+    return ["不採取措施", *(f"{j}　{q.name}" for j, q in enumerate(POLICIES, 1)), f"{mark}{SEVEN}"]
+
+
+def fig_policy():
+    """圖18：政策情境下的接觸結構，取400個基準網絡。"""
+    V = scenarios()
+    with np.errstate(all="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)      # 不採取措施沒有效率可言，該欄全為缺值
+        m = {k: np.nanmean(v, axis=0) for k, v in V.items()}
+    names, level = scenario_names("＊　"), ["", *(q.group for q in POLICIES), "同時"]
+    y = -np.r_[0, 1.6 + np.arange(7), 9.2 + np.arange(7), 16.8]      # 由上而下：不採取措施、場所層級、個人層級、同時實施，各組之間留白
+    face = [{"": "none", "場所": INK, "個人": MID, "同時": "white"}[g] for g in level]
+    edge = [{"": "none", "場所": INK, "個人": MID, "同時": INK}[g] for g in level]
+    fig = plt.figure(figsize=(13.2, 5.9))
+    g = fig.add_gridspec(1, 5, width_ratios=[1, 1, 1, 0.52, 1.5], wspace=0.09)
+    a, b, c, d = (fig.add_subplot(g[0, j]) for j in (0, 1, 2, 4))
+    for ax, key, title, xl in ((a, "減幅", "(a) 接觸關係的減幅", "相對於不採取措施"), (c, "最大連通分量占人口的比例", "(c) 最大連通群體", "占人口的比率")):
+        ax.barh(y, m[key], height=0.62, color=[PALE[MID] if ax is c else "none", *face[1:]], edgecolor=[MID if ax is c else "none", *edge[1:]], linewidth=0.9, zorder=2)      # 不採取措施只在(c)有長條
+        for v, q in list(zip(m[key], y))[ax is a:]:
+            ax.annotate(f"{100 * v:.1f}%", (v, q), xytext=(3, 0), textcoords="offset points", va="center", fontsize=8.2, color=SOFT)
+        ax.set_xlim(0, 1.22)
+        ax.set_xticks([0, 0.25, 0.5, 0.75, 1])
+        ax.xaxis.set_major_formatter(PERCENT)
+        label(ax, title, xl, "", "x")
+    for key, name, mark, col in (("平均接觸度", "平均", "o", INK), ("接觸度的中位數", "中位數", "D", SOFT), ("緊密接觸度的平均", "緊密接觸", "^", BLUE)):
+        b.plot(m[key], y, mark, ms=5.2, color=col, label=name, zorder=3)
+    b.set_xscale("log")
+    b.set_xlim(1.6, 130)
+    b.set_xticks([2, 5, 10, 20, 50, 100])
+    b.xaxis.set_major_formatter(PLAIN)
+    b.xaxis.set_minor_formatter(NullFormatter())
+    label(b, "(b) 接觸人數", "接觸人數（對數刻度）", "", "both")
+    b.legend(frameon=False, fontsize=8.6, loc="lower right", labelspacing=0.25, handletextpad=0.2, borderaxespad=0.1)
+    for ax in (a, b, c):
+        ax.set_yticks(y, names if ax is a else [""] * len(y), fontsize=9)
+        ax.set_ylim(y[-1] - 0.75, 0.75)
+        ax.tick_params(axis="y", length=0)
+    x, z = m["取消的人次占非根分身點的比例"], m["減幅"]
+    d.plot([0, 1], [0, 1], color=GRID, lw=1.1, ls=(0, (5, 3)), zorder=1)
+    for g_, mark, col, fill, name in (("場所", "o", INK, INK, "場所層級"), ("個人", "s", MID, MID, "個人層級"), ("同時", "D", INK, "white", SEVEN)):
+        pick = [j for j, v in enumerate(level) if v == g_]
+        d.plot(x[pick], z[pick], mark, ms=6.2, color=col, mfc=fill, mew=1.1, label=name, zorder=3)
+    spot = {1: (-6, 6), 9: (6, 5), 13: (0, 8)}             # 左下角的點相鄰，個別指定編號的位置
+    for j in range(1, len(x)):                             # 其餘的編號交替標在點的右上與右下，相鄰的點才分得開
+        dx, dy = spot.get(j, (5, 4 if j % 2 else -11))
+        d.annotate("＊" if j == len(x) - 1 else str(j), (x[j], z[j]), xytext=(dx, dy), textcoords="offset points", ha="right" if dx < 0 else "left" if dx else "center", fontsize=8.8, color=INK)
+    d.set_xlim(0, 1.06)
+    d.set_ylim(0, 1.06)
+    d.xaxis.set_major_formatter(PERCENT)
+    d.yaxis.set_major_formatter(PERCENT)
+    label(d, "(d) 代價與效果", "取消的分身點占非根分身點的比率", "接觸關係的減幅", "both")
+    d.legend(frameon=False, fontsize=8.8, loc="lower right")
+    save(fig, "policy")
+    n = len(V["減幅"])
+    keep("policy", f"{n}個10,000人的網絡，由sminet以預設參數生成，種子為0至{n - 1}，與verification/robustness.py的基準網絡相同；數值為各網絡的平均，政策由sminet/charts/policy.py計算",
+         ("(a)至(c) 各情境", ("情境", "接觸關係的減幅", "平均接觸人數", "接觸人數中位數", "緊密接觸人數", "最大連通群體占人口的比率"),
+          [(s, *(float(m[k][j]) for k in ("減幅", "平均接觸度", "接觸度的中位數", "緊密接觸度的平均", "最大連通分量占人口的比例"))) for j, s in enumerate(scenario_names())]),
+         ("(d) 代價與效果", ("情境", "層級", "取消的分身點占非根分身點的比率", "接觸關係的減幅"), [(s, f"{v}層級" if v in ("場所", "個人") else "", float(x[j]), float(z[j])) for j, (s, v) in enumerate(zip(scenario_names(), level)) if j]))
+
+
 # ---------------- 驗證與穩固性 ----------------
 def fig_validation():
-    """圖18：參數反推與調查對照。"""
+    """圖19：參數反推與調查對照。"""
     est = results("驗證結果")["9 參數回復"]["估計"]
     base = results("穩固性結果")["基準"]
     fig, (a, b) = plt.subplots(1, 2, figsize=(12.2, 3.9), gridspec_kw=dict(wspace=0.24))
@@ -854,7 +945,7 @@ def fig_validation():
 
 
 def fig_sensitivity():
-    """圖19：逐一改變假設參數時，四項結果相對於預設值的倍數。"""
+    """圖20：逐一改變假設參數時，四項結果相對於預設值的倍數。"""
     R = results("穩固性結果")
     keys = ("平均接觸人數", "接觸人數中位數", "緊密接觸人數", "最大連通群體")
     order = sorted(R["逐一改變"], key=lambda n: max(abs(np.log(R["逐一改變"][n][s]["平均接觸人數"][0] / R["預設"]["平均接觸人數"][0])) for s in "低高"))
@@ -884,7 +975,7 @@ def fig_sensitivity():
 
 
 def fig_global():
-    """圖20：同時改變22個調整量時的偏等級相關係數。"""
+    """圖21：同時改變22個調整量時的偏等級相關係數。"""
     R = results("穩固性結果")["全域"]
     keys = ("平均接觸人數", "接觸人數中位數", "緊密接觸人數", "最大連通群體", "前20%的接觸占比", "業務員占超級節點", "群聚係數")
     names = list(next(iter(R["偏等級相關"].values())))
@@ -914,7 +1005,7 @@ def fig_global():
 
 
 def fig_scale():
-    """圖22：人口規模與重複次數的影響。"""
+    """圖23：人口規模與重複次數的影響。"""
     R = results("穩固性結果")
     fig, (a, b) = plt.subplots(1, 2, figsize=(12.2, 3.9), gridspec_kw=dict(wspace=0.24))
     n = [int(x) for x in R["規模"]]
@@ -966,7 +1057,7 @@ def degrees(a):
 
 
 def fig_controls(networks=24):
-    """圖21：移除或替換機制後的接觸人數分布。"""
+    """圖22：移除或替換機制後的接觸人數分布。"""
     style = (("完整模型", INK, "-", 2.6), ("無偏好依附", BLUE, "--", 2), ("容量相同", GREEN, "-.", 2), ("隨機重接", ORANGE, ":", 2.6))
     with Pool() as pool:
         D = pool.map(degrees, [(n, s) for n, *_ in style for s in range(networks)], chunksize=1)
@@ -1022,7 +1113,7 @@ def table_roles():
         age = "0–5" if b == 0 else f"{BANDS[a].split('-')[0].rstrip('+')}{'以上' if b == 13 else '–' + BANDS[b].split('-')[1]}"
         rate = "0" if r == IN else pc(p.out_p[r])
         rows.append([ROLE_ZH[r], age, where[r], rate, no, pc(share[r], 2 if share[r] < 0.02 else 1)])
-    keep("表4", "24個10,000人的網絡，由sminet以預設參數生成，種子為0至23；外出率見表21", ("未取整的數值", ("角色", "外出率", "占人口"), [(ROLE_ZH[r], p.out_p[r], share[r]) for r in range(NR)]))
+    keep("表4", "24個10,000人的網絡，由sminet以預設參數生成，種子為0至23；外出率見表23", ("未取整的數值", ("角色", "外出率", "占人口"), [(ROLE_ZH[r], p.out_p[r], share[r]) for r in range(NR)]))
     return "**表4　角色及其固定去處、外出率與不可造訪的開放場所。**\n\n" + grid(["角色", "年齡", "住處以外的固定去處", "外出率（%）", "不可造訪的開放場所", "占人口（%）"], ["l9", "l6", "l14", "r7", "l12", "r6"], rows) + \
         "\n\n註：未滿15歲的學生外出率為100.0%。占人口為24個10,000人網絡的平均，是模型的結果。居家成人指15至64歲未就學也未就業者；就業的長者依職業分類。教師、照顧人員與自家經營者的年齡限制，以及餐酒館、溜冰館與社團的限制，為本文的假設。"
 
@@ -1030,7 +1121,7 @@ def table_roles():
 def table_ages():
     """表7。"""
     rows = [[s.replace("-", "–").replace("65+", "65以上"), f"{p.age_w[i]:,.1f}", pc(p.stu_p[i]), pc(p.emp_p[i]), pc(p.ltc_p[i], 2), pc(p.jail_p[i], 2)] for i, s in enumerate(BANDS)]
-    keep("表7", "見表21的q^age、p^stu、p^emp、p^ltc與p^jail", ("未取整的數值", ("年齡", "人口（千人）", "就學機率", "就業機率", "長照機構居住機率", "矯正機關收容機率"), [(s, p.age_w[i], p.stu_p[i], p.emp_p[i], p.ltc_p[i], p.jail_p[i]) for i, s in enumerate(BANDS)]))
+    keep("表7", "見表23的q^age、p^stu、p^emp、p^ltc與p^jail", ("未取整的數值", ("年齡", "人口（千人）", "就學機率", "就業機率", "長照機構居住機率", "矯正機關收容機率"), [(s, p.age_w[i], p.stu_p[i], p.emp_p[i], p.ltc_p[i], p.jail_p[i]) for i, s in enumerate(BANDS)]))
     return "**表7　各年齡組的人口與機率參數。**\n\n" + grid(["年齡", "人口（千人）", "就學率（%）", "就業率（%）", "長照機構（%）", "矯正機關（%）"], ["l8", "r8", "r8", "r8", "r8", "r8"], rows) + \
         "\n\n註：就業率只適用於非學生。學制依年齡決定：0至5歲為幼兒園，6至11歲為國小，12至14歲為國中，15至19歲有63.7%為高中職、36.3%為大專，20歲以上為大專。"
 
@@ -1054,7 +1145,7 @@ def table_venues():
         k += np.bincount(public_type(w), minlength=21) / n
     tot = k[list(OPEN)].sum()
     rows = [[TYPE_ZH[t], w, pc(w / sum(p.type_w)), f"{lo}–{hi:,}", f"{k[t]:.1f}", pc(k[t] / tot)] for t, w, (lo, hi) in zip(OPEN, p.type_w, p.type_rng)]
-    keep("表9", "24個10,000人的網絡，由sminet以預設參數生成，種子為0至23；權重與容量範圍見表22", ("未取整的數值", ("型別", "占權重", "平均數量", "實際占比"), [(TYPE_ZH[t], w / sum(p.type_w), k[t], k[t] / tot) for t, w in zip(OPEN, p.type_w)]))
+    keep("表9", "24個10,000人的網絡，由sminet以預設參數生成，種子為0至23；權重與容量範圍見表24", ("未取整的數值", ("型別", "占權重", "平均數量", "實際占比"), [(TYPE_ZH[t], w / sum(p.type_w), k[t], k[t] / tot) for t, w in zip(OPEN, p.type_w)]))
     return "**表9　開放場所的型別、權重與容量範圍。**\n\n" + grid(["型別", "權重", "占權重（%）", "一日容量範圍", "一萬人網絡的平均數量", "實際占比（%）"], ["l8", "r5", "r7", "r9", "r11", "r8"], rows) + \
         "\n\n註：權重與容量範圍皆為假設。數量為24個10,000人網絡的平均，包含設在住家的商店；每個網絡共250個開放場所。"
 
@@ -1073,13 +1164,13 @@ def table_limits():
             assert m == min(v)
             used.append((ROLE_ZH[r], f - 1, *(float(y) for d in range(3) for y in (dec(p.budget(r, d)), sum(p.weights(r, d)[:f]), dec(p.q_min[d])))))
             rows.append([ROLE_ZH[r], f - 1, *v, m, "、".join(n for n, x in zip(("時間", "體力", "金錢"), v) if x == m)])
-    keep("表11", "依式（11）由表22的參數計算", ("計算所用的數值", ("角色", "住處以外的固定去處", *(f"{n}的{s}" for n in ("時間", "體力", "金錢") for s in ("預算b", "固定去處的權重合計W", "每次造訪的最小量q"))), used))
+    keep("表11", "依式（11）由表24的參數計算", ("計算所用的數值", ("角色", "住處以外的固定去處", *(f"{n}的{s}" for n in ("時間", "體力", "金錢") for s in ("預算b", "固定去處的權重合計W", "每次造訪的最小量q"))), used))
     return "**表11　各角色的隨機造訪上限。**\n\n" + grid(["角色", "住處以外的固定去處，$`f-1`$", "時間容許", "體力容許", "金錢容許", "上限", "決定上限的資源"], ["l11", "r7", "r7", "r7", "r7", "r5", "l10"], rows) + \
         "\n\n註：時間預算為1天；其餘的權重與預算見附錄B。體力與金錢沒有實證單位。"
 
 
 def table_internal():
-    """表14。"""
+    """表16。"""
     V = {k.split(" ")[0]: v for k, v in results("驗證結果").items() if k != "程式指紋"}
     M = results("量測結果")["第三套實作"]
     n = lambda x: f"{x:,}"
@@ -1091,17 +1182,17 @@ def table_internal():
             ["正式程式與第三套實作", f"{M['案例數']}組人口與種子，人口1至10,000，預設參數", f"{M['相同']}組逐一相同，{M['同為不可行']}組同時判為不可行"],
             ["注入錯誤", f"{V['11']['被偵測之錯誤'].split('/')[1]}種刻意的程式錯誤", "全部被發現"],
             ["選擇機率", f"3名訪客與4個場所，{V['10']['結果種類']}種結果的精確機率對{n(V['10']['模擬次數'])}次模擬", f"卡方檢定p＝{V['10']['卡方p值']:.2f}"]]
-    keep("表14", "verification/驗證結果.json與verification/量測結果.json，由verify.py與measure.py產生")
-    return "**表14　內部驗證的方法與結果。**\n\n" + grid(["檢測", "範圍", "結果"], ["l10", "l22", "l20"], rows)
+    keep("表16", "verification/驗證結果.json與verification/量測結果.json，由verify.py與measure.py產生")
+    return "**表16　內部驗證的方法與結果。**\n\n" + grid(["檢測", "範圍", "結果"], ["l10", "l22", "l20"], rows)
 
 
 def table_survey():
-    """表15。"""
+    """表17。"""
     B = results("穩固性結果")["基準"]
     f = lambda k: [pc(B[k]["平均"]), pc(B[k]["標準差"])]
     rows = [["未外出", *f("未外出"), "26.6", "0"], ["1個", *f("造訪1處"), "53.5", "1至2"], ["2個以上", *f("造訪2處以上"), "19.9", "3以上"], ["　2個", *f("造訪2處"), "6.2–15.0", "3，或3至4"], ["　3個", *f("造訪3處"), "3.8–8.8", "4，或5至6"], ["　4個以上", *f("造訪4處以上"), "1.1–4.9", "5以上，或7以上"]]
-    keep("表15", "模型為verification/穩固性結果.json，由verification/robustness.py產生；調查由MOTC（2023）換算", ("未取整的數值", ("造訪的場所數", "模型的平均", "模型的標準差"), [(k, B[k]["平均"], B[k]["標準差"]) for k in ("未外出", "造訪1處", "造訪2處以上", "造訪2處", "造訪3處", "造訪4處以上")]))
-    return "**表15　造訪場所數與2022年民眾日常使用運具狀況調查的比較。**\n\n" + grid(["造訪的場所數", "模型（%）", "標準差", "調查（%）", "對應的旅次數"], ["l10", "r8", "r7", "r9", "l12"], rows) + \
+    keep("表17", "模型為verification/穩固性結果.json，由verification/robustness.py產生；調查由MOTC（2023）換算", ("未取整的數值", ("造訪的場所數", "模型的平均", "模型的標準差"), [(k, B[k]["平均"], B[k]["標準差"]) for k in ("未外出", "造訪1處", "造訪2處以上", "造訪2處", "造訪3處", "造訪4處以上")]))
+    return "**表17　造訪場所數與2022年民眾日常使用運具狀況調查的比較。**\n\n" + grid(["造訪的場所數", "模型（%）", "標準差", "調查（%）", "對應的旅次數"], ["l10", "r8", "r7", "r9", "l12"], rows) + \
         "\n\n註：15歲以上，模型排除機構住民，取400個10,000人的網絡。調查數據出自MOTC（2023）。旅次包含回程：前一數字假設連續造訪後才回家，後一數字假設每次造訪後都先回家；兩個以上的合計與此假設無關。"
 
 
@@ -1110,7 +1201,7 @@ REWRITE = {"未外出": (26.08, 0.51), "造訪1處": (51.59, 0.55), "造訪2處�
 
 
 def table_benchmark():
-    """表16。"""
+    """表18。"""
     B = results("穩固性結果")["基準"]
     name = {"未外出": ("未外出（%）", 100, 1), "造訪1處": ("造訪1個場所（%）", 100, 1), "造訪2處以上": ("造訪2個以上場所（%）", 100, 1), "當天固定分身點": ("當天每人固定分身點，含根", 1, 3), "隨機分身點": ("每人隨機分身點", 1, 3),
             "場所總數": ("場所總數", 1, 0), "平均接觸人數": ("接觸人數，平均", 1, 1), "接觸人數中位數": ("接觸人數，中位數", 1, 1), "緊密接觸人數": ("緊密接觸人數，平均", 1, 1), "禁止外出時接觸人數": ("緊急狀態接觸人數，平均", 1, 2), "最大連通群體": ("最大連通群體（%）", 100, 1),
@@ -1122,15 +1213,15 @@ def table_benchmark():
         x, y = REWRITE[k]
         assert abs(a - x) < 2 * b, k
         rows.append([s, f"{a:,.{d}f}", f"{b:,.{max(d, 1) if d else 0}f}", f"{x:,.{d}f}", f"{y:,.{max(d, 1) if d else 0}f}"])
-    keep("表16", "原程式為verification/穩固性結果.json，由verification/robustness.py產生；獨立重寫為verification/獨立重寫/statistical.json", ("原程式未取整的數值", ("指標", "平均", "標準差"), [(name[k][0].replace("（%）", ""), B[k]["平均"], B[k]["標準差"]) for k in name]),
+    keep("表18", "原程式為verification/穩固性結果.json，由verification/robustness.py產生；獨立重寫為verification/獨立重寫/statistical.json", ("原程式未取整的數值", ("指標", "平均", "標準差"), [(name[k][0].replace("（%）", ""), B[k]["平均"], B[k]["標準差"]) for k in name]),
          ("原程式的標準差中，單由抽樣造成的部分", ("指標", "抽樣造成的標準差", "占變異數的比率"), [(k, B[f"{k}的抽樣誤差"]["平均"], part(k)) for k in ("群聚係數", "平均路徑長度")]))
-    return "**表16　重現的基準值與獨立重寫的結果。**\n\n" + grid(["指標", "原程式，平均", "標準差", "獨立重寫，平均", "標準差"], ["l18", "r10", "r7", "r11", "r7"], rows) + \
+    return "**表18　重現的基準值與獨立重寫的結果。**\n\n" + grid(["指標", "原程式，平均", "標準差", "獨立重寫，平均", "標準差"], ["l18", "r10", "r7", "r11", "r7"], rows) + \
         "\n\n註：標準差為各個網絡的數值之間的標準差。原程式為400個10,000人的網絡；獨立重寫為第4.4節的第一次重寫，以JavaScript完成，為200個網絡，末兩列為20個。前三列限15歲以上且非機構住民。群聚係數與平均路徑長度由抽樣估計：原程式在每個網絡隨機抽1,000人計算群聚係數，接觸少於2人者計為0；並在最大連通群體中隨機抽1,000對，計算兩人之間的最短距離（人口少於10,000人時，抽樣數按比例減少）；其他各表相同。獨立重寫抽400人與60個起點。" + \
         f"因此，這兩列的標準差含有抽樣誤差，不全是網絡之間的差異：原程式單由抽樣造成的標準差約為{B['群聚係數的抽樣誤差']['平均']:.3f}與{B['平均路徑長度的抽樣誤差']['平均']:.3f}，約占變異數的{pc(part('群聚係數'), 0)}%與{pc(part('平均路徑長度'), 0)}%。"
 
 
 def table_controls():
-    """表18。"""
+    """表20。"""
     R = results("穩固性結果")
     rows = []
     for n, x in R["對照模型"].items():
@@ -1138,31 +1229,31 @@ def table_controls():
     z = {k: v["重接後"][0] for k, v in R["隨機重接"].items()}
     rows.append(["隨機重接", f"{z['平均接觸人數']:.1f}", f"{z['接觸人數中位數']:.1f}", "—", "—", pc(z["最大連通群體"]), f"{z['群聚係數']:.2f}"])
     keys = ("平均接觸人數", "接觸人數中位數", "緊密接觸人數", "前20%的接觸占比", "最大連通群體", "群聚係數")
-    keep("表18", "verification/穩固性結果.json，由verification/robustness.py產生", ("未取整的數值", ("模型", *(f"{k}{s}" for k in keys for s in ("，平均", "，標準誤"))), [(r[0], *(y for k in keys for y in x[k])) for r, x in zip(rows, R["對照模型"].values())] + [("隨機重接", *(y for k in keys for y in R["隨機重接"].get(k, {"重接後": (None, None)})["重接後"]))]))
-    return "**表18　對照模型的主要結果。**\n\n" + grid(["模型", "平均接觸人數", "中位數", "緊密接觸", "最高20%占比（%）", "最大連通（%）", "群聚係數"], ["l14", "r8", "r6", "r7", "r10", "r8", "r7"], rows) + \
-        "\n\n註：各為24個10,000人網絡的平均，種子相同。隨機重接打散了固定與隨機的區別，因此沒有緊密接觸；其集中程度見圖21b。"
+    keep("表20", "verification/穩固性結果.json，由verification/robustness.py產生", ("未取整的數值", ("模型", *(f"{k}{s}" for k in keys for s in ("，平均", "，標準誤"))), [(r[0], *(y for k in keys for y in x[k])) for r, x in zip(rows, R["對照模型"].values())] + [("隨機重接", *(y for k in keys for y in R["隨機重接"].get(k, {"重接後": (None, None)})["重接後"]))]))
+    return "**表20　對照模型的主要結果。**\n\n" + grid(["模型", "平均接觸人數", "中位數", "緊密接觸", "最高20%占比（%）", "最大連通（%）", "群聚係數"], ["l14", "r8", "r6", "r7", "r10", "r8", "r7"], rows) + \
+        "\n\n註：各為24個10,000人網絡的平均，種子相同。隨機重接打散了固定與隨機的區別，因此沒有緊密接觸；其集中程度見圖22b。"
 
 
 def table_streams():
-    """表20。"""
+    """表22。"""
     rows = [["1", "1a年齡、1b機構居住", "各N個"], ["2", "4a就學、4b學制、4c住宿、4d補習", "各N個"], ["3", "2家庭人數", "依抽取次序"], ["4", "3a單人戶、3b多人戶的成年人、3c其餘席位", "各N個"], ["5", "5a就業、5b幼兒與長者的去處", "各N個"],
             ["6", "6a班級、6b負責人、6c其他單元", "各N個"], ["7", "9a容量、9b型別", "各$`\\lceil\\nu N\\rceil`$個"], ["8", "15候選人的次序", "N個"], ["9", "7業務員", "N個"], ["10", "8固定分身點數", "N個"], ["11", "10部門規模", "依抽取次序"], ["12", "16商店的次序、17部門的次序", "$`\\lceil\\nu N\\rceil`$個、每部門1個"],
             ["13", "11職位", "依抽取次序"], ["14", "14外出", "N個"], ["15", "12造訪場所數", "N個，未外出者也占用"], ["16", "13a造訪的次序、13b選擇場所", "各為全部造訪次數"]]
-    return "**表20　各步驟使用的亂數流。**\n\n" + grid(["步驟", "亂數流與用途", "個數"], ["l5", "l24", "l14"], rows)
+    return "**表22　各步驟使用的亂數流。**\n\n" + grid(["步驟", "亂數流與用途", "個數"], ["l5", "l24", "l14"], rows)
 
 
 def table_department():
-    """表17：部門規模上限的影響。"""
+    """表19：部門規模上限的影響。"""
     R = results("穩固性結果")["部門規模上限"]
     rows = [[f"10至{k}人" + ("（預設）" if k == "29" else ""), f"{x['緊密接觸人數'][0]:.1f}", f"{x['接觸人數中位數'][0]:.1f}", f"{x['平均接觸人數'][0]:.0f}", pc(x["最大連通群體"][0]), pc(x["前20%的接觸占比"][0])] for k, x in R.items()]
     keys = ("緊密接觸人數", "接觸人數中位數", "平均接觸人數", "最大連通群體", "前20%的接觸占比")
-    keep("表17", "verification/穩固性結果.json，由verification/robustness.py產生", ("未取整的數值", ("規模上限", *(f"{k}{s}" for k in keys for s in ("，平均", "，標準誤"))), [(int(m), *(y for k in keys for y in x[k])) for m, x in R.items()]))
-    return "**表17　官方「30人以上」職場拆為部門時，規模上限的影響。**\n\n" + grid(["最大一級的部門規模", "緊密接觸", "中位數", "平均接觸人數", "最大連通（%）", "最高20%占比（%）"], ["l14", "r8", "r8", "r9", "r9", "r11"], rows) + \
+    keep("表19", "verification/穩固性結果.json，由verification/robustness.py產生", ("未取整的數值", ("規模上限", *(f"{k}{s}" for k in keys for s in ("，平均", "，標準誤"))), [(int(m), *(y for k in keys for y in x[k])) for m, x in R.items()]))
+    return "**表19　官方「30人以上」職場拆為部門時，規模上限的影響。**\n\n" + grid(["最大一級的部門規模", "緊密接觸", "中位數", "平均接觸人數", "最大連通（%）", "最高20%占比（%）"], ["l14", "r8", "r8", "r9", "r9", "r11"], rows) + \
         "\n\n註：各為24個10,000人網絡的平均，種子相同。該級距占官方就業者的59.5%。"
 
 
 def table_params():
-    """表21與表22：直接取自README的表3，確保與程式一致；分為兩張表，各在一頁之內。"""
+    """表23與表24：直接取自README的表3，確保與程式一致；分為兩張表，各在一頁之內。"""
     import sync_spec
     text = (ROOT / "README.md").read_text("utf-8")
     part = text.split("### 3.3 參數表", 1)[1].split("### 3.4", 1)[0]
@@ -1177,17 +1268,17 @@ def table_params():
     assert len(rows) == 47 and sync_spec
     cut = [r[0] for r in raw].index("out_child") + 1       # 人口、居住、就業與外出；其後為固定去處、資源、造訪與場所
     head = ["符號", "預設值", "說明與來源"], ["l6", "l24", "l26"]
-    for name, part in (("表21", raw[:cut]), ("表22", raw[cut:])):
+    for name, part in (("表23", raw[:cut]), ("表24", raw[cut:])):
         keep(name, "README.md的表3，與程式sminet/core/params.py相同", ("程式中的參數", ("程式名稱", "預設值", "說明與來源"), [(n, v, plain(d)) for n, v, d in part]))
-    return "**表21　人口、居住、就業與外出的參數。**\n\n" + grid(*head, rows[:cut]) + "\n\n註：有14個數值者依表7的年齡組排列；13個者依表4的角色次序；7個者依宿舍、長照、矯正、補習、托嬰、保母、日照；5個者依幼兒園、國小、國中、高中職、大專。\n\n" + \
-        "**表22　固定去處、資源、造訪與場所的參數。**\n\n" + grid(*head, rows[cut:]) + "\n\n註：有13個數值者依表4的角色次序排列；11個者依表9的型別；3個者依時間、體力、金錢。時間預算恆為1天，不列為參數。"
+    return "**表23　人口、居住、就業與外出的參數。**\n\n" + grid(*head, rows[:cut]) + "\n\n註：有14個數值者依表7的年齡組排列；13個者依表4的角色次序；7個者依宿舍、長照、矯正、補習、托嬰、保母、日照；5個者依幼兒園、國小、國中、高中職、大專。\n\n" + \
+        "**表24　固定去處、資源、造訪與場所的參數。**\n\n" + grid(*head, rows[cut:]) + "\n\n註：有13個數值者依表4的角色次序排列；11個者依表9的型別；3個者依時間、體力、金錢。時間預算恆為1天，不列為參數。"
 
 def table_structure():
     """表12：接觸關係與場所關係的結構指標，取400個基準網絡。"""
     S, B = structures(), results("穩固性結果")["基準"]
     stat = lambda k, q: (float(np.mean([x[k][q] for x in S])), float(np.std([x[k][q] for x in S], ddof=1)))
     for q, key in (("平均", "平均接觸人數"), ("最大連通群體", "最大連通群體"), ("群聚係數", "群聚係數"), ("平均路徑長度", "平均路徑長度")):
-        assert all(abs(a - b) < 1e-4 for a, b in zip(stat("P", q), (B[key]["平均"], B[key]["標準差"]))), key      # 與表16使用同一批網絡，共有的指標必須相同
+        assert all(abs(a - b) < 1e-4 for a, b in zip(stat("P", q), (B[key]["平均"], B[key]["標準差"]))), key      # 與表18使用同一批網絡，共有的指標必須相同
     assert abs(stat("E", "節點數")[0] - B["場所總數"]["平均"]) < 1e-4
     name = (("節點數", "節點數", 1, 0), ("關係數", "關係數", 1, 0), ("緊密接觸或固定往來所占比率（%）", "藍", 100, 1), ("每個節點的關係數，平均", "平均", 1, 1), ("關係數的變異係數", "變異係數", 1, 2),
             (r"$`\langle d^2\rangle/\langle d\rangle`$", "異質性", 1, 0), ("最大連通群體（%）", "最大連通群體", 100, 1), ("群聚係數", "群聚係數", 1, 3), ("平均路徑長度", "平均路徑長度", 1, 2),
@@ -1196,8 +1287,8 @@ def table_structure():
     keep("表12", f"{len(S)}個10,000人的網絡，種子為0至{len(S) - 1}，與verification/robustness.py的基準網絡相同", ("未取整的數值", ("指標", "接觸關係，平均", "接觸關係，標準差", "場所關係，平均", "場所關係，標準差"),
          [(s.replace("（%）", "").replace(r"$`\langle d^2\rangle/\langle d\rangle`$", "關係數平方的平均除以關係數的平均"), *stat("P", q), *stat("E", q)) for s, q, _, _ in name]))
     return "**表12　接觸關係與場所關係的結構指標。**\n\n" + grid(["指標", "接觸關係，平均", "標準差", "場所關係，平均", "標準差"], ["l18", "r10", "r7", "r10", "r7"], rows) + \
-        "\n\n註：取表16的400個基準網絡，各10,000人；標準差為各個網絡的數值之間的標準差。關係數在接觸關係中為接觸人數，在場所關係中為相鄰場所數；$`\\langle d^2\\rangle/\\langle d\\rangle`$為關係數平方的平均除以關係數的平均。" \
-        "群聚係數與平均路徑長度由抽樣估計，方法與表16相同。接觸關係一欄的平均關係數、最大連通群體、群聚係數與平均路徑長度，即表16的數值。"
+        "\n\n註：取表18的400個基準網絡，各10,000人；標準差為各個網絡的數值之間的標準差。關係數在接觸關係中為接觸人數，在場所關係中為相鄰場所數；$`\\langle d^2\\rangle/\\langle d\\rangle`$為關係數平方的平均除以關係數的平均。" \
+        "群聚係數與平均路徑長度由抽樣估計，方法與表18相同。接觸關係一欄的平均關係數、最大連通群體、群聚係數與平均路徑長度，即表18的數值。"
 
 
 def table_closure():
@@ -1212,12 +1303,68 @@ def table_closure():
          [(s, a[0], a[1], b[1], a[2], b[2]) for s, a, b in zip(case, m, sd)]))
     print("表13：", [(s, round(float(a[0]), 1), round(100 * float(a[1]), 2), round(float(a[2]), 2)) for s, a in zip(case, m)])
     return "**表13　關閉各類場所之後的最大連通群體與平均接觸人數。**\n\n" + grid(["情境", "關閉的場所數", "最大連通群體（%）", "標準差", "平均接觸人數", "標準差"], ["l12", "r8", "r10", "r6", "r9", "r6"], rows) + \
-        "\n\n註：取表16的400個基準網絡，各10,000人；標準差為各個網絡的數值之間的標準差。關閉一個場所，是移除它的非根分身點，同住者仍留在該處。營業家庭依營業別歸入職場類或開放場所；一般家庭、宿舍寢室、長照寢室與矯正舍房不關閉。"
+        "\n\n註：取表18的400個基準網絡，各10,000人；標準差為各個網絡的數值之間的標準差。關閉一個場所，是移除它的非根分身點，同住者仍留在該處。營業家庭依營業別歸入職場類或開放場所；一般家庭、宿舍寢室、長照寢室與矯正舍房不關閉。"
+
+CANCELS = {      # 表14：各項政策取消哪些分身點，以論文的用語說明；次序與程式的POLICIES相同
+    "school": "學校類場所（班級與補習班）的全部非根分身點，含教師的固定分身點", "work": "職場類場所（公司部門、托嬰中心與日照中心等）的全部非根分身點",
+    "leisure": "餐酒館、社團、博物館、運動場館、溜冰館與電影院的全部非根分身點", "dine": "餐廳的隨機分身點；員工的固定分身點保留",
+    "cap": "各開放場所超出上限的隨機分身點，由訪客中隨機選出", "load": "各開放場所超出容量一定比率的隨機分身點，由訪客中隨機選出", "open": "開放場所的全部非根分身點",
+    "telework": "在公司部門有固定分身點的人之中，隨機選出者在公司部門的固定分身點", "shift": "班級與公司部門的固定分身點，各以相同的機率取消", "less": "全部的隨機分身點，各以相同的機率取消",
+    "elder": "65歲以上者的全部非根分身點", "isolate": "隨機選出的個案的全部非根分身點", "quarantine": "隨機選出的個案及其同住者的全部非根分身點", "lockdown": "所有人的全部非根分身點，每個人只留在住處"}
 
 
-TABLES = {"角色": table_roles, "年齡": table_ages, "單元": table_units, "開放場所": table_venues, "資源": table_limits, "內部驗證": table_internal, "結構": table_structure, "關閉": table_closure, "外部對照": table_survey, "基準": table_benchmark, "對照模型": table_controls, "部門": table_department, "亂數流": table_streams, "參數": table_params}
+def table_policies():
+    """表14：14項政策的作法與參數；名稱、層級與參數取自程式的POLICIES。"""
+    assert list(CANCELS) == [q.key for q in POLICIES] and sum(q.key in DEFAULT for q in POLICIES) == 7
+    rows = [[j, f"{q.group}層級", q.name + ("＊" if q.key in DEFAULT else ""), CANCELS[q.key], f"{q.label.replace('比例', '比率')}：{q.title(q.default)[len(q.name) + 1:-1]}"] for j, q in enumerate(POLICIES, 1)]
+    return "**表14　政策情境的14項政策。**\n\n" + grid(["編號", "層級", "政策", "取消的分身點", "參數"], ["r3", "l6", "l11", "l30", "l14"], rows) + \
+        "\n\n註：標示＊者為程式預設勾選的七項，表15的最後一列是它們同時實施的結果。關閉場所是取消它的非根分身點，同住者仍留在該處；營業家庭依營業別歸類，與表13相同。" \
+        "人數上限與降載只取消訪客的隨機分身點；訪客全部取消後仍超過上限的場所維持原狀。參數是示例，可以在程式中調整。"
 
-NEW = {     # README以外的文獻，書目資料已由Crossref核對
+
+def table_policy():
+    """表15：各情境的接觸結構，取400個基準網絡。"""
+    V, B, at = scenarios(), results("穩固性結果")["基準"], {q.key: j for j, q in enumerate(POLICIES, 1)}
+    stat = lambda k, j: (math.nan, math.nan) if k == "效率" and not j else (float(np.nanmean(V[k][:, j])), float(np.nanstd(V[k][:, j], ddof=1)))      # 不採取措施沒有效率可言
+    same = lambda j, k, key: all(abs(u - v) < 1e-4 for u, v in zip(stat(k, j), (B[key]["平均"], B[key]["標準差"])))
+    for k, key in (("平均接觸度", "平均接觸人數"), ("接觸度的中位數", "接觸人數中位數"), ("緊密接觸度的平均", "緊密接觸人數"), ("最大連通分量占人口的比例", "最大連通群體")):
+        assert same(0, k, key), key                       # 與表18使用同一批網絡，不採取措施時必須相同
+    assert same(at["lockdown"], "平均接觸度", "禁止外出時接觸人數")      # 緊急狀態即表18的禁止外出
+    C = np.array([x["關閉"] for x in structures()]).mean(0)      # 表13：各列為不關閉、學校類、職場類、開放場所與三類全部；各欄為關閉的場所數、最大連通群體與平均接觸人數
+    for key, r in (("school", 1), ("work", 2), ("open", 3)):
+        assert abs(stat("最大連通分量占人口的比例", at[key])[0] - C[r, 1]) < 1e-9 and abs(stat("平均接觸度", at[key])[0] - C[r, 2]) < 1e-9, key
+    names = scenario_names("＊")
+    dp = lambda v, least, lo=1: lo if v >= least else lo + 1
+    cell = lambda k, j, scale=1, least=0, lo=1: f"{scale * stat(k, j)[0]:,.{dp(scale * stat(k, j)[0], least, lo)}f}"
+    rows = [[s, cell("取消的人次", j, lo=0), cell("減幅", j, 100), cell("緊密接觸度的平均", j, lo=2), cell("度的異質性 ⟨d²⟩/⟨d⟩", j, 1, 10, 0), cell("最大連通分量占人口的比例", j, 100, 1),
+             cell("效率", j) if j else "—"] for j, s in enumerate(names)]      # 平均接觸人數與減幅所含的訊息相同，只列減幅，以免表格過寬
+    head = ("受影響的人數", "取消的分身點", "取消的分身點占非根分身點的比率", "接觸關係的減幅", "平均接觸人數", "接觸人數中位數", "緊密接觸人數", "關係數平方的平均除以關係數的平均", "最大連通群體占人口的比率",
+            "未滿15歲者的平均接觸人數", "15至64歲者的平均接觸人數", "65歲以上者的平均接觸人數", "每取消一個分身點所減少的接觸關係")
+    keys = (*(k for k in FIELDS if k != "接觸對數"), "效率")
+    keys = (keys[0], keys[1], keys[2], "減幅", *keys[3:])
+    assert len(keys) == len(head)
+    keep("表15", f"{len(V['減幅'])}個10,000人的網絡，種子為0至{len(V['減幅']) - 1}，與verification/robustness.py的基準網絡相同；政策由sminet/charts/policy.py計算，有隨機成分者在每個網絡各抽一次",
+         ("未取整的數值，各網絡的平均", ("情境", *head), [(s, *(None if k == "效率" and not j else stat(k, j)[0] for k in keys)) for j, s in enumerate(names)]),
+         ("各網絡之間的標準差", ("情境", *head), [(s, *(None if k == "效率" and not j else stat(k, j)[1] for k in keys)) for j, s in enumerate(names)]))
+    print("表15：", [(s, *(round(stat(k, j)[0], 4) for k in ("取消的人次", "取消的人次占非根分身點的比例", "減幅", "平均接觸度", "接觸度的中位數", "緊密接觸度的平均", "最大連通分量占人口的比例", "效率"))) for j, s in enumerate(names)])
+    print("表15：減幅的標準差（百分點）", {s: round(100 * stat("減幅", j)[1], 1) for j, s in enumerate(names)}, "受影響的人數", {s: round(stat("受影響的人數", j)[0]) for j, s in enumerate(names)})
+    print("表15：三個年齡層的平均接觸人數", {s: [round(stat(k, j)[0], 1) for k in FIELDS[-3:]] for j, s in enumerate(names)})
+    return "**表15　各項政策實施後的接觸結構。**\n\n" + grid(["情境", "取消的分身點", "減幅（%）", "緊密接觸人數", r"$`\langle d^2\rangle/\langle d\rangle`$", "最大連通群體（%）", "效率"],
+                                                   ["l18", "r9", "r8", "r9", "r7", "r11", "r6"], rows) + \
+        "\n\n註：取表18的400個基準網絡，各10,000人，數值為各網絡的平均；平均接觸人數、各年齡層的數值與各網絡之間的標準差，見圖18與隨附的圖表數據。編號、作法與參數見表14；最後一列為表14標示＊的七項同時實施。" \
+        "減幅為接觸關係的條數相對於不採取措施時減少的比率；$`\\langle d^2\\rangle/\\langle d\\rangle`$的定義見表12；效率為每取消一個分身點所減少的接觸關係條數。" \
+        "有隨機成分的政策在每個網絡各抽一次。學校停課、職場關閉與開放場所全部關閉，即表13的三種情境。"
+
+
+TABLES = {"角色": table_roles, "年齡": table_ages, "單元": table_units, "開放場所": table_venues, "資源": table_limits, "內部驗證": table_internal, "結構": table_structure, "關閉": table_closure, "政策": table_policies, "政策結果": table_policy, "外部對照": table_survey, "基準": table_benchmark, "對照模型": table_controls, "部門": table_department, "亂數流": table_streams, "參數": table_params}
+
+NEW = {     # README以外的文獻；期刊論文的書目資料已由Crossref核對，新聞稿已由原網頁核對
+    "Aleta": "Aleta, A., Martín-Corral, D., Pastore y Piontti, A., Ajelli, M., Litvinova, M., Chinazzi, M., Dean, N. E., Halloran, M. E., Longini, I. M., Jr., Merler, S., Pentland, A., Vespignani, A., Moro, E., & Moreno, Y. (2020). Modelling the impact of testing, contact tracing and household quarantine on second waves of COVID-19. *Nature Human Behaviour, 4*(9), 964–971. https://doi.org/10.1038/s41562-020-0931-9",
+    "Cauchemez": "Cauchemez, S., Ferguson, N. M., Wachtel, C., Tegnell, A., Saour, G., Duncan, B., & Nicoll, A. (2009). Closure of schools during an influenza pandemic. *The Lancet Infectious Diseases, 9*(8), 473–481. https://doi.org/10.1016/S1473-3099(09)70176-8",
+    "Chang": "Chang, S., Pierson, E., Koh, P. W., Gerardin, J., Redbird, B., Grusky, D., & Leskovec, J. (2021). Mobility network models of COVID-19 explain inequities and inform reopening. *Nature, 589*(7840), 82–87. https://doi.org/10.1038/s41586-020-2923-3",
+    "Ferguson": "Ferguson, N. M., Cummings, D. A. T., Fraser, C., Cajka, J. C., Cooley, P. C., & Burke, D. S. (2006). Strategies for mitigating an influenza pandemic. *Nature, 442*(7101), 448–452. https://doi.org/10.1038/nature04795",
+    "Halloran": "Halloran, M. E., Ferguson, N. M., Eubank, S., Longini, I. M., Jr., Cummings, D. A. T., Lewis, B., Xu, S., Fraser, C., Vullikanti, A., Germann, T. C., Wagener, D., Beckman, R., Kadau, K., Barrett, C., Macken, C. A., Burke, D. S., & Cooley, P. (2008). Modeling targeted layered containment of an influenza pandemic in the United States. *Proceedings of the National Academy of Sciences, 105*(12), 4639–4644. https://doi.org/10.1073/pnas.0706849105",
+    "MOHW2021": "Ministry of Health and Welfare. (2021, May 15). *因應社區傳播有擴大趨勢，指揮中心自即日起至5月28日提升雙北地區疫情警戒至第三級，加嚴、加大全國相關限制措施，嚴守社區防線* [Press release]. Taiwan. https://mohw.gov.tw/cp-5016-60685-1.html",
     "Albert": "Albert, R., Jeong, H., & Barabási, A.-L. (2000). Error and attack tolerance of complex networks. *Nature, 406*(6794), 378–382. https://doi.org/10.1038/35019019",
     "Borgatti": "Borgatti, S. P., & Everett, M. G. (1997). Network analysis of 2-mode data. *Social Networks, 19*(3), 243–269. https://doi.org/10.1016/S0378-8733(96)00301-2",
     "Grimm": "Grimm, V., Railsback, S. F., Vincenot, C. E., Berger, U., Gallagher, C., DeAngelis, D. L., Edmonds, B., Ge, J., Giske, J., Groeneveld, J., Johnston, A. S. A., Milles, A., Nabe-Nielsen, J., Polhill, J. G., Radchuk, V., Rohwäder, M.-S., Stillman, R. A., Thiele, J. C., & Ayllón, D. (2020). The ODD protocol for describing agent-based and other simulation models: A second update to improve clarity, replication, and structural realism. *Journal of Artificial Societies and Social Simulation, 23*(2), Article 7. https://doi.org/10.18564/jasss.4259",
@@ -1315,11 +1462,11 @@ def pdf(t, font="Songti TC", caption="Heiti TC"):
 
 
 def summary():
-    """表19所依據的未取整數值。"""
+    """表21所依據的未取整數值。"""
     R = results("穩固性結果")
     keys = ("最大連通群體", "平均接觸人數", "接觸人數中位數", "緊密接觸人數", "前20%的接觸占比", "業務員占超級節點", "業務員占人口", "群聚係數")
     share = {"平均接觸人數高於中位數": "平均高於中位數的比率", "最高20%的人所占的接觸低於六成": "前20%占比低於六成的比率", "業務員占超級節點的比率高於占人口的比率": "業務員占超級節點高於占人口的比率"}
-    keep("表19", "verification/穩固性結果.json，由verification/robustness.py產生；「預設」為400個10,000人的網絡，範圍為1,500組設定", ("各指標", ("指標", "預設，平均", "預設，標準差", "全域，第2.5百分位", "全域，中位數", "全域，第97.5百分位"), [(k, R["基準"][k]["平均"], R["基準"][k]["標準差"], *(R["全域"]["分位數"][k][j] for j in (1, 3, 5))) for k in keys if k in R["全域"]["分位數"]]),
+    keep("表21", "verification/穩固性結果.json，由verification/robustness.py產生；「預設」為400個10,000人的網絡，範圍為1,500組設定", ("各指標", ("指標", "預設，平均", "預設，標準差", "全域，第2.5百分位", "全域，中位數", "全域，第97.5百分位"), [(k, R["基準"][k]["平均"], R["基準"][k]["標準差"], *(R["全域"]["分位數"][k][j] for j in (1, 3, 5))) for k in keys if k in R["全域"]["分位數"]]),
          ("成立的設定所占比率", ("敘述", "比率"), [(k, R["全域"][v]) for k, v in share.items()]),
          ("其他依據", ("項目", "數值"), (("部門規模上限為99人時的緊密接觸人數", R["部門規模上限"]["99"]["緊密接觸人數"][0]), ("業務員的造訪指數為2.5時，業務員占超級節點的比率", R["逐一改變"]["業務員造訪指數α"]["高"]["業務員占超級節點"][0]), ("隨機重接後的群聚係數", R["隨機重接"]["群聚係數"]["重接後"][0]))))
 
@@ -1332,7 +1479,7 @@ def workbook(t):
 
 
 FIGURES = {f.__name__[4:]: f for f in (fig_concept, fig_overview, fig_flow, fig_population, fig_household, fig_roles, fig_units, fig_venues, fig_business, fig_jobs, fig_outing, fig_attachment, fig_network, fig_projection,
-                                       fig_contacts, fig_mixing, fig_structure, fig_validation, fig_sensitivity, fig_global, fig_scale, fig_controls)}
+                                       fig_contacts, fig_mixing, fig_structure, fig_policy, fig_validation, fig_sensitivity, fig_global, fig_scale, fig_controls)}
 
 
 def main():

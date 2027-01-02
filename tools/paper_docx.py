@@ -21,10 +21,10 @@ def convert(t):
 
 
 WIDTH, GAP = 9411, 440                                    # 版面寬度（16.6公分）與圖表和正文的間距（22點），單位為1/20點
-WHOLE = ("表21", "表22")                                  # 各占滿一頁的表格
+WHOLE = ("表23", "表24")                                  # 各占滿一頁的表格
 LAYOUT = Path(__file__).resolve().parent / "word_layout.json"
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
-SPACED = ("表6　", "表21　", "表22　")                            # 列距加大的表格，方便閱讀
+SPACED = ("表6　", "表23　", "表24　")                            # 列距加大的表格，方便閱讀
 FIGURE = re.compile(r"(!\[\]\(圖/\w+\.png\))\n\n\*\*(圖\d+　[^*]+)\*\* *(.*)\n")
 TABLE = re.compile(r"\*\*(表\d+　[^*]+)\*\*\n\n((?:\|.*\n)+)(?:\n(註：.*)\n)?")
 

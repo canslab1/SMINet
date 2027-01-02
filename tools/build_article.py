@@ -1,7 +1,7 @@
-"""繪製科普短文「模型與方法」的五張圖，並由docs/模型與方法.md產生PDF。需要pandoc與XeLaTeX。
+"""原為科普短文「模型與方法」的繪圖與排版程式。該短文已移除，本檔仍保留，因為論文的數張圖與各圖的共同樣式都使用這裡的函式（見build_paper.py）。
 
-執行：python tools/build_article.py           重新繪圖並產生PDF
-      python tools/build_article.py pdf       只產生PDF
+執行：python tools/build_article.py           重新繪製docs/images/article_*.png五張圖
+產生PDF的pdf()需要pandoc、XeLaTeX與短文的原稿docs/模型與方法.md；原稿已不存在，因此main()會略過這一步。
 """
 import re
 import subprocess
@@ -300,7 +300,7 @@ def pdf(font="Heiti TC"):
 
 
 def main():
-    """繪製全部圖並產生PDF。"""
+    """繪製全部圖；短文的原稿存在時才產生PDF。"""
     setup_fonts()
     if "pdf" not in sys.argv[1:]:
         for f in (fig_concept, fig_flow, fig_network, fig_inputs, fig_validation):
