@@ -1,18 +1,19 @@
-"""網絡圖表：五頁共28張。前四頁是驗證圖表，第五頁呈現混合型態；另有關係圖分頁所用的度分布。每張圖同時回傳數據表與滑鼠提示點。"""
+"""網絡圖表：六頁共34張。前四頁是驗證圖表，第五頁呈現混合型態，第六頁呈現網絡結構；另有關係圖分頁所用的度分布。每張圖同時回傳數據表與滑鼠提示點。"""
 from __future__ import annotations
 from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 from matplotlib.colors import LinearSegmentedColormap, PowerNorm
-from matplotlib.ticker import FuncFormatter, NullFormatter, PercentFormatter
+from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter, PercentFormatter
 from ..core.generator import dtn_pmf, pl_pmf
-from ..core.params import (BANDS, BUSINESS, BUSINESS_ZH, CATEGORY_ZH, CH, CRAM, DAYCARE, DC, DEPT, DORM, EL, FW, HOME, IN, JAIL, LTC, NONE, NR, NU, NURSERY, OPEN, ROLE_ZH, SITTER, ST, TYPE_ZH, WK)
+from ..core.params import (BANDS, BUSINESS, BUSINESS_ZH, CATEGORY, CATEGORY_ZH, CH, CRAM, DAYCARE, DC, DEPT, DORM, EL, FW, HOME, IN, JAIL, LTC, NONE, NR, NU, NURSERY, OPEN, ROLE_ZH, SITTER, ST, TYPE_ZH, WK)
 from ..core.structure import kmax, place_name, public_capacity, public_count, public_type, resident_count, visit_target
 from ..analysis.graph import sample_clustering
 from .mixing import KINDS, age_mixing, place_mixing, settings
-from .projection import SIDES
+from .projection import SIDES, assortativity
+from .topology import component_sizes, distance_table, graphs, neighbour_degree, place_clustering, uncorrelated, weight_table
 
-PAGES = {"degree": "度分布驗證", "people": "人口與場所驗證", "mechanism": "機制驗證", "contact": "接觸結構", "mixing": "混合型態"}
+PAGES = {"degree": "度分布驗證", "people": "人口與場所驗證", "mechanism": "機制驗證", "contact": "接觸結構", "mixing": "混合型態", "structure": "網絡結構"}
 MAX_POINTS = 1500       # 散布圖最多繪製的點數；超過時隨機抽樣並於副標題註明
 
 
@@ -622,9 +623,129 @@ def _place_links(ax, s, t):
     return Panel(title, ax, detail, [(a, b, [f"每個{CATEGORY_ZH[i]}的場所平均相鄰{M[i, j]:.2f}個{CATEGORY_ZH[j]}的場所" for i, j in zip(a, b)])])
 
 
+# ---------------- 第六頁：網絡結構 ----------------
+NET = (("P", "o"), ("E", "s"))      # 兩個投影在圖上的標記：人為圓點，場所為方塊，與網絡視圖相同
+
+
+def _net(t, side):
+    """(投影的名稱, 顏色)：接觸關係圖用主要墨色，場所關係圖用場所的中性色。"""
+    return SIDES[side][0], t.ink if side == "P" else t.place
+
+
+def _knn(ax, s, t):
+    """呈現兩個投影的度相關：鄰居的平均度隨節點自己的度如何變化。虛線是度不相關時的數值，與節點的度無關。"""
+    title, frames, pts, r = "鄰居的平均度", [], [], []
+    for side, mark in NET:
+        (A, d), (name, c) = graphs(s)[side], _net(t, side)
+        df = neighbour_degree(A, d)
+        r.append(f"{SIDES[side][1]}{assortativity(A, d):+.3f}")
+        frames.append(df.assign(網絡=name))
+        if len(df):
+            ax.plot(df["平均度"], df["鄰居的平均度"], marker=mark, color=c, markersize=4.5, linewidth=1.6, label=name, zorder=3)
+            ax.axhline(uncorrelated(d), color=c, linewidth=1.2, linestyle=(0, (5, 3)), zorder=1)
+            pts.append((df["平均度"].to_numpy(), df["鄰居的平均度"].to_numpy(),
+                        [f"{name}　度{a:,}至{b:,}（{n:,}個節點）：鄰居的平均度{v:.1f}" for a, b, n, v in zip(df["度的下界"], df["度的上界"], df["節點數"], df["鄰居的平均度"])]))
+    _style(ax, t, title, f"度同配係數：{'、'.join(r)}；虛線為度不相關時的數值", "節點的度 d", "鄰居的平均度", "both")
+    if ax.lines:
+        _plain_log(ax, "xy")
+        ax.yaxis.set_major_locator(LogLocator(subs=(1.0, 2.0, 5.0)))      # 縱軸的範圍不到兩個數量級，只標10的次方會只剩一個刻度
+        _legend(ax, t, loc="lower left")
+    return Panel(title, ax, pd.concat(frames)[["網絡", "度的下界", "度的上界", "節點數", "平均度", "鄰居的平均度"]], pts)
+
+
+def _distance(ax, s, t):
+    """呈現兩個投影的距離分布：在最大連通分量內抽樣的各對節點相隔幾步；樣本與統計表的平均路徑長度相同。"""
+    df, title, h, pts, mean = distance_table(s), "距離分布", 0.38, [], []
+    x = df["距離"].to_numpy()
+    for j, (side, _) in enumerate(NET):
+        name, c = _net(t, side)
+        y, n = df[f"{name}的比例"].to_numpy(), int(df[f"{name}的對數"].sum())
+        if n:
+            mean.append(f"{SIDES[side][1]}平均{(x * y).sum():.2f}步（{n:,}對）")
+            ax.bar(x + (j - 0.5) * (h + 0.03), y, width=h, color=c, label=name, zorder=2)
+            pts.append((x + (j - 0.5) * (h + 0.03), y, [f"{name}　相隔{a}步：{b:.1%}" for a, b in zip(x, y)]))
+    _style(ax, t, title, "；".join(mean) or "樣本不足", "距離（步數）", "占抽樣對數的比例")
+    ax.set_xticks(x)
+    ax.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
+    if pts:
+        _legend(ax, t, loc="upper right")
+    return Panel(title, ax, df, pts)
+
+
+def _components(ax, s, t):
+    """呈現連通分量的大小分布：最大分量以外，各種人數的分量各有幾個。沒有人連結的場所只列在數據表中。"""
+    df, title, N = component_sizes(s), "連通分量的大小", s.world.N
+    rest = df[df["分量的人數"] > 0].iloc[:-1]
+    big, people = int(df["合計人數"].iloc[-1]), int(rest["合計人數"].sum())
+    sub = f"最大分量{big:,}人（{big / N:.1%}）" + (f"；其餘{int(rest['分量數'].sum()):,}個共{people:,}人，{rest['其中當天未外出的人數'].sum() / people:.0%}未外出" if people else "；沒有其他分量")
+    _style(ax, t, title, sub, "分量的人數（不含最大分量）", "分量數")
+    x, y = np.arange(len(rest)), rest["分量數"].to_numpy()
+    ax.bar(x, y, width=0.6, color=t.series[0], zorder=2)
+    ax.set_xticks(x, rest["分量的人數"])
+    tip = [f"{k:,}人的分量：{n:,}個，共{m:,}人，其中{o:,}人當天未外出" for k, n, m, o in zip(rest["分量的人數"], y, rest["合計人數"], rest["其中當天未外出的人數"])]
+    return Panel(title, ax, df, [(x, y, tip)] if len(rest) else [])
+
+
+def _weights(ax, s, t, cap=5):
+    """呈現兩個投影的邊權重分布：一對人共有幾個場所，一對場所共有幾個人。權重在cap以上者合併為一組。"""
+    df, title, h, pts, mean = weight_table(s), "邊權重的分布", 0.38, [], []
+    x = np.arange(cap)
+    for j, (side, _) in enumerate(NET):
+        (name, c), A = _net(t, side), graphs(s)[side][0]
+        y = np.r_[df[f"{name}的比例"].to_numpy(), np.zeros(cap)]
+        y = np.r_[y[:cap - 1], y[cap - 1:].sum()]
+        if A.nnz:
+            mean.append(f"{SIDES[side][5]}平均{A.data.mean():.2f}、最大{int(A.data.max())}")
+            ax.bar(x + (j - 0.5) * (h + 0.03), y, width=h, color=c, label=name, zorder=2)
+            pts.append((x + (j - 0.5) * (h + 0.03), y, [f"{name}　權重{k}：{v:.3%}" for k, v in zip([*range(1, cap), f"{cap}以上"], y)]))
+    _style(ax, t, title, "；".join(mean) or "沒有邊", "權重", "占邊數的比例（對數刻度）")
+    ax.set_xticks(x, [*map(str, range(1, cap)), f"{cap}以上"])
+    if pts:
+        _plain_log(ax, "y")
+        _legend(ax, t, loc="upper right")
+    return Panel(title, ax, df, pts)
+
+
+def _category_degree(ax, s, t):
+    """呈現場所關係圖中各類場所的度分布：相鄰場所數的互補累積分布，每一類都以該類的全部場所為分母。"""
+    d, cat = graphs(s)["E"][1], np.array(CATEGORY)[s.world.s]
+    title, rows, pts = "各類場所的相鄰場所數：互補累積分布", [], []
+    mean = "、".join(f"{name}{d[cat == k].mean():.1f}" for k, name in enumerate(CATEGORY_ZH) if (cat == k).any())
+    _style(ax, t, title, f"平均：{mean}", "相鄰場所數 d", "Pr(D ≥ d)", "both")
+    for k, name in enumerate(CATEGORY_ZH):
+        x = d[cat == k]
+        if (x > 0).any():
+            v, y = _ccdf(x[x > 0])
+            y = y * (x > 0).mean()
+            ax.plot(v, y, color=t.parts[k], linewidth=2, label=name, zorder=3)
+            pts.append((v, y, [f"{name} d≥{a:,}：{b:.2%}" for a, b in zip(v, y)]))
+            rows += [(name, int(a), b) for a, b in zip(v, y)]
+    if ax.lines:
+        _plain_log(ax, "xy")
+        _legend(ax, t, loc="lower left")
+    return Panel(title, ax, pd.DataFrame(rows, columns=["類別", "d", "Pr(D≥d)"]), pts)
+
+
+def _category_cluster(ax, s, t):
+    """呈現場所關係圖的群聚係數：抽樣場所的群聚係數與相鄰場所數的關係，顏色表示場所的類別；樣本與統計表的平均群聚係數相同。"""
+    df, title, pts = place_clustering(s), "場所的群聚係數與相鄰場所數", []
+    _style(ax, t, title, f"抽樣{len(df):,}個場所，平均{df['群聚係數'].mean():.3f}", "相鄰場所數", "群聚係數", "both")
+    for k, name in enumerate(CATEGORY_ZH):
+        g = df[df["類別"] == name]
+        if len(g):
+            x, y = np.maximum(g["相鄰場所數"].to_numpy(), 0.8), g["群聚係數"].to_numpy()
+            ax.plot(x, y, "s", color=t.parts[k], markersize=4.5, alpha=0.65, markeredgewidth=0, label=name, zorder=3)
+            pts.append((x, y, [f"E{e}　{n}：相鄰{a:,}個場所，群聚係數{b:.3f}" for e, n, a, b in zip(g["場所"], g["型別"], g["相鄰場所數"], y)]))
+    _plain_log(ax, "x")
+    ax.set_ylim(0, 1.05)
+    _legend(ax, t, loc="upper right")
+    return Panel(title, ax, df, pts)
+
+
 LAYOUT = {"degree": (_fixed, _visits, _capacity, _contact), "people": (_age, _household, _outing, _team, _roles, _survey),
           "mechanism": (_places, _attach, _occupancy, _lock, _cutoff, _time), "contact": (_by_role, _super, _family, _biggest, _cluster, _business),
-          "mixing": (_age_all, _age_close, _age_casual, _age_degree, _settings, _place_links)}
+          "mixing": (_age_all, _age_close, _age_casual, _age_degree, _settings, _place_links),
+          "structure": (_knn, _distance, _components, _weights, _category_degree, _category_cluster)}
 
 
 def draw_page(fig, page, session, theme):

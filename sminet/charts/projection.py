@@ -47,10 +47,30 @@ def place_links(w):
     return Y, F
 
 
-def place_components(w):
-    """各場所所屬連通分量的編號。場所關係圖的連通分量與二分網絡的相同；沒有人連結的場所各自成為一個分量。"""
+def components(w):
+    """(各人, 各場所)所屬連通分量的編號。兩個投影的連通分量都與二分網絡的相同；沒有人連結的場所各自成為一個分量。"""
     B = sp.csr_matrix((np.ones(len(w.mi), np.int8), (w.mi, w.N + w.me)), shape=(w.N + w.M, w.N + w.M))
-    return connected_components(B, directed=False)[1][w.N:]
+    label = connected_components(B, directed=False)[1]
+    return label[:w.N], label[w.N:]
+
+
+def place_components(w):
+    """各場所所屬連通分量的編號（見components）。"""
+    return components(w)[1]
+
+
+def giant(label):
+    """最大連通分量的成員，由小到大排列。label為同一側各節點的分量編號，大小只計這一側的節點數。"""
+    return np.flatnonzero(label == np.argmax(np.bincount(label)))
+
+
+def distances(s, side):
+    """在最大連通分量內抽樣的各對距離（抽樣規則見analysis.graph）；與驗證總表及統計表的平均路徑長度是同一組樣本。"""
+    w = s.world
+    person, place = components(w)
+    if side == "P":
+        return sample_distances(w.mi, w.me, giant(person), w.N)
+    return sample_distances(w.me, w.mi, giant(place), w.M)      # 場所與人互換角色：每一步由場所到人，再由人到場所
 
 
 def assortativity(A, d):
@@ -95,13 +115,12 @@ def place_projection(s):
     Y, F = place_links(w)
     d, fd = contact_degree(Y), contact_degree(F)
     part = place_components(w)
-    size = np.bincount(part)
-    giant = np.flatnonzero(part == np.argmax(size))
+    size, big = np.bincount(part), giant(part)
     who, c = sample_clustering(Y)
-    far = sample_distances(w.me, w.mi, giant, w.M)        # 場所與人互換角色：每一步由場所到人，再由人到場所
+    far = distances(s, "E")
     n2, cat = w.M * (w.M - 1) / 2, np.array(CATEGORY)[w.s]
     by_cat = [(f"　{name}的平均度", float(d[cat == k].mean()) if (cat == k).any() else math.nan) for k, name in enumerate(CATEGORY_ZH)]
-    stats = _stats("E", Y, F, d, fd, Y.nnz / n2 if n2 else math.nan, len(size), len(giant) / w.M, float(c.mean()),
+    stats = _stats("E", Y, F, d, fd, Y.nnz / n2 if n2 else math.nan, len(size), len(big) / w.M, float(c.mean()),
                    (float(far.mean()) if len(far) else math.nan, int(far.max()) if len(far) else 0), len(who), len(far),
                    math.log(w.M) / math.log(d.mean()) if d.mean() > 1 else math.nan,
                    [*by_cat, ("孤立節點數（沒有相鄰場所）", int((d == 0).sum())), ("　其中沒有人連結的場所", int(s.topology["無人連結的場所數"]))])

@@ -125,7 +125,7 @@ def test_mixing_page_draws(n):
         panels = draw_page(fig, "mixing", s, theme)
         canvas.draw()
         assert len(panels) == 6 and len(fig.axes) == 10 and all(len(p.table) and p.points for p in panels)
-    assert list(PAGES)[-1] == "mixing" and isinstance(panels[0].table, pd.DataFrame) and panels[0].table.shape == (len(BANDS), len(BANDS) + 1)
+    assert "mixing" in PAGES and isinstance(panels[0].table, pd.DataFrame) and panels[0].table.shape == (len(BANDS), len(BANDS) + 1)
 
 
 @pytest.mark.parametrize("side", "PE")

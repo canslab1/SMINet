@@ -14,7 +14,7 @@ def main(argv=None):
     g.add_argument("-s", "--seed", type=int, default=1)
     g.add_argument("-o", "--out", required=True, help="輸出資料夾")
     g.add_argument("--csv", action="store_true", help="另外輸出CSV")
-    g.add_argument("--charts", action="store_true", help="另外輸出五頁圖表")
+    g.add_argument("--charts", action="store_true", help="另外輸出各頁圖表")
     g.add_argument("--graphml", action="store_true", help="另外輸出GraphML")
     a = ap.parse_args(argv)
     if a.command != "generate":
