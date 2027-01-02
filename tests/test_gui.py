@@ -77,6 +77,38 @@ def test_every_quick_pick(app, win):
             app.processEvents()
 
 
+def test_relation_views(app, win):
+    """接觸關係圖與場所關係圖：計算延後到分頁顯示時，並可搜尋、點選、返回、快速選擇與調整鄰居數。"""
+    generate(app, win)
+    for side, v in win.relations.items():
+        other = "E" if side == "P" else "P"
+        assert v.projection is None and v.dirty
+        win.tabs.setCurrentWidget(v)
+        app.processEvents()
+        pr, first = v.projection, v.focus
+        assert pr.side == side and not v.dirty and v.canvas.scene().items() and "整個網絡" in v.info.toPlainText() and v.figure.axes[0].lines
+        assert v.parse(f"{side}0") == (side, 0) and v.parse("X1") is None and v.parse(f"{other}1") is None and v.parse(f"{side}{len(pr.degree)}") is None
+        v.search.setText(f"{side.lower()}5")
+        QTest.keyClick(v.search, Qt.Key.Key_Return)
+        assert v.focus == 5 and v.back.isEnabled()
+        v.canvas.clicked.emit((side, 9))
+        v.canvas.clicked.emit((other, 3))                 # 屬於另一側的節點不予理會
+        assert v.focus == 9
+        v._back(), v._back()
+        assert v.focus == first and not v.back.isEnabled()
+        for i in range(v.pick.count()):
+            v.pick.activated.emit(i)
+            app.processEvents()
+        v.limit.setValue(5)
+        v.go((side, int(pr.degree.argmax())))
+        assert v.focus == pr.degree.argmax() and "未畫出" in v.info.toPlainText()
+        win.set_scheme("dark")                            # 只換外觀：保留投影與焦點
+        assert v.projection is pr and v.focus == pr.degree.argmax() and not v.dirty
+        win.set_scheme("light")
+    generate(app, win, 600, 2)                            # 更換網絡：重新計算，並清除瀏覽紀錄
+    assert v.projection is not pr and v.projection.side == "E" and not v.history and not v.back.isEnabled()
+
+
 def test_invalid_parameter_blocks_generation(app, win):
     box = next(b for b, *_ in win.panel.boxes if "c_max" in b.toolTip())
     box.setValue(3000)
@@ -130,9 +162,9 @@ def test_open_saved_run_and_theme(app, win, session, tmp_path):
 
 def test_hover_reads_values(app, win):
     generate(app, win)
-    win.tabs.setCurrentIndex(1)
-    app.processEvents()
     c = win.charts["degree"]
+    win.tabs.setCurrentWidget(c)
+    app.processEvents()
     c.canvas.draw()
     p = c.panels[0]
     x, y, text = p.points[0]

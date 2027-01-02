@@ -61,7 +61,53 @@ class Canvas(QGraphicsView):
         self.fitInView(r, Qt.AspectRatioMode.KeepAspectRatio)
 
 
-class NetworkView(QWidget):
+class Painter:
+    """畫布上共用的繪圖元件：連線、人與場所。使用它的類別須是QWidget，並提供session、theme與canvas。"""
+
+    def _edge(self, a, b, fixed, faint=False):
+        """畫一條連線；fixed為真時用藍色（固定分身點、緊密接觸或固定連結），否則用橘色（隨機分身點、偶然接觸或隨機連結）。"""
+        c = QColor(self.theme.series[0] if fixed else self.theme.series[1])
+        c.setAlphaF(0.28 if faint else 0.75)
+        self.canvas.scene().addLine(a.x(), a.y(), b.x(), b.y(), QPen(c, 1.0 if faint else 2.0)).setZValue(0)
+
+    def _person(self, i, pos, color, r=6.0, ring=False):
+        """畫一個人；ring表示目前焦點。"""
+        w = self.session.world
+        it = QGraphicsEllipseItem(QRectF(-r, -r, 2 * r, 2 * r))
+        it.setPos(pos)
+        it.setBrush(QBrush(QColor(color)))
+        it.setPen(QPen(QColor(self.theme.ink if ring else self.theme.surface), 2.5 if ring else 1.5))
+        it.setToolTip(f"P{i}　{ROLE_ZH[w.r[i]]}，{BANDS[w.g[i]]}歲\n接觸度{self.session.degree[i]:,}，分身點{self.session.fixed[i] + self.session.random[i]}個")
+        it.setData(0, ("P", int(i)))
+        it.setCursor(Qt.CursorShape.PointingHandCursor)
+        it.setZValue(3 if ring else 2)
+        self.canvas.scene().addItem(it)
+
+    def _venue(self, e, pos, label=True, big=False, color=None):
+        """畫一個場所；邊長隨人數的對數增加。color省略時用場所的中性色。"""
+        w, n = self.session.world, int(self.session.count[e])
+        r = 7 + 3.2 * math.log10(max(n, 1)) + (5 if big else 0)
+        it = QGraphicsRectItem(QRectF(-r, -r, 2 * r, 2 * r))
+        it.setPos(pos)
+        it.setBrush(QBrush(QColor(color or self.theme.place)))
+        it.setPen(QPen(QColor(self.theme.ink if big else self.theme.surface), 2.5 if big else 1.5))
+        it.setToolTip(f"E{e}　{place_name(w, e)}\n{n:,}人／容量{w.C[e]:,}人")
+        it.setData(0, ("E", int(e)))
+        it.setCursor(Qt.CursorShape.PointingHandCursor)
+        it.setZValue(4)
+        self.canvas.scene().addItem(it)
+        if label:
+            t = self.canvas.scene().addSimpleText(f"{place_name(w, e)} {n:,}／{w.C[e]:,}", QFont(self.font().family(), 10))
+            t.setBrush(QColor(self.theme.ink))
+            b = t.boundingRect()
+            t.setPos(pos.x() - b.width() / 2, pos.y() + r + 2)
+            t.setZValue(5)
+            back = QColor(self.theme.surface)              # 文字底色，避免連線穿過標籤
+            back.setAlphaF(0.82)
+            self.canvas.scene().addRect(b.translated(t.pos()).adjusted(-2, 0, 2, 0), QPen(Qt.PenStyle.NoPen), QBrush(back)).setZValue(1)
+
+
+class NetworkView(QWidget, Painter):
     """節點以("P",i)或("E",e)表示，與analysis.graph的NetworkX圖形相同。"""
 
     def __init__(self, parent=None):
@@ -232,48 +278,6 @@ class NetworkView(QWidget):
         t = {0: ("熟識（緊密接觸）", "非熟識（偶然接觸）"), 1: ("固定成員", "訪客（隨機分身點）"), 2: ("固定分身點", "隨機分身點")}[m]
         mark = "━" if m == 2 else "●"
         return f"{dot(a, mark)} {t[0]}<br>{dot(b, mark)} {t[1]}<br>{dot(g, '■')} 場所（人數／容量）"
-
-    def _edge(self, a, b, fixed, faint=False):
-        """畫一個社會分身點；fixed表示固定分身點（λ≤2）。"""
-        c = QColor(self.theme.series[0] if fixed else self.theme.series[1])
-        c.setAlphaF(0.28 if faint else 0.75)
-        self.canvas.scene().addLine(a.x(), a.y(), b.x(), b.y(), QPen(c, 1.0 if faint else 2.0)).setZValue(0)
-
-    def _person(self, i, pos, color, r=6.0, ring=False):
-        """畫一個人；ring表示目前焦點。"""
-        w = self.session.world
-        it = QGraphicsEllipseItem(QRectF(-r, -r, 2 * r, 2 * r))
-        it.setPos(pos)
-        it.setBrush(QBrush(QColor(color)))
-        it.setPen(QPen(QColor(self.theme.ink if ring else self.theme.surface), 2.5 if ring else 1.5))
-        it.setToolTip(f"P{i}　{ROLE_ZH[w.r[i]]}，{BANDS[w.g[i]]}歲\n接觸度{self.session.degree[i]:,}，分身點{self.session.fixed[i] + self.session.random[i]}個")
-        it.setData(0, ("P", int(i)))
-        it.setCursor(Qt.CursorShape.PointingHandCursor)
-        it.setZValue(3 if ring else 2)
-        self.canvas.scene().addItem(it)
-
-    def _venue(self, e, pos, label=True, big=False):
-        """畫一個場所；邊長隨人數的對數增加。"""
-        w, n = self.session.world, int(self.session.count[e])
-        r = 7 + 3.2 * math.log10(max(n, 1)) + (5 if big else 0)
-        it = QGraphicsRectItem(QRectF(-r, -r, 2 * r, 2 * r))
-        it.setPos(pos)
-        it.setBrush(QBrush(QColor(self.theme.place)))
-        it.setPen(QPen(QColor(self.theme.ink if big else self.theme.surface), 2.5 if big else 1.5))
-        it.setToolTip(f"E{e}　{place_name(w, e)}\n{n:,}人／容量{w.C[e]:,}人")
-        it.setData(0, ("E", int(e)))
-        it.setCursor(Qt.CursorShape.PointingHandCursor)
-        it.setZValue(4)
-        self.canvas.scene().addItem(it)
-        if label:
-            t = self.canvas.scene().addSimpleText(f"{place_name(w, e)} {n:,}／{w.C[e]:,}", QFont(self.font().family(), 10))
-            t.setBrush(QColor(self.theme.ink))
-            b = t.boundingRect()
-            t.setPos(pos.x() - b.width() / 2, pos.y() + r + 2)
-            t.setZValue(5)
-            back = QColor(self.theme.surface)              # 文字底色，避免連線穿過標籤
-            back.setAlphaF(0.82)
-            self.canvas.scene().addRect(b.translated(t.pos()).adjusted(-2, 0, 2, 0), QPen(Qt.PenStyle.NoPen), QBrush(back)).setZValue(1)
 
     def _members(self, e, skip=None):
         """場所成員，固定成員優先；回傳(顯示者, 總人數)。"""
