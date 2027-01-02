@@ -8,7 +8,8 @@ from PySide6.QtCore import QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 from sminet.charts.advanced import ready
-from sminet.charts.figures import EXTRA, LAYOUT
+from sminet.charts.figures import EXTRA, LAYOUT, POLICY
+from sminet.charts.policy import COLUMNS, DEFAULT
 from sminet.gui.main_window import MainWindow
 
 
@@ -172,6 +173,63 @@ def test_advanced_analysis_can_be_cancelled_or_superseded(app, win):
     a.stop()
     app.processEvents()
     assert win.session is not s and not a.done and a.running is None and a.stack.currentWidget() is a.blank
+
+
+def test_policy_scenarios_run_only_on_demand(app, win, tmp_path):
+    """政策情境：生成網絡後不自動計算；勾選政策、按下「計算」才比較，並可匯出比較表。"""
+    p = win.policy
+    assert not p.go.isEnabled() and [k for k, b in p.checks.items() if b.isChecked()] == list(DEFAULT) and len(p.checks) == 14
+    generate(app, win)
+    s = win.session
+    for i in range(win.tabs.count()):
+        win.tabs.setCurrentIndex(i)
+        app.processEvents()
+    win.tabs.setCurrentWidget(p)
+    assert p.go.isEnabled() and p.stack.currentWidget() is p.blank and not ready(s, POLICY) and p.table is None
+    QTest.mouseClick(p.none, Qt.MouseButton.LeftButton)
+    QTest.mouseClick(p.go, Qt.MouseButton.LeftButton)
+    assert not p.running and not p.choice() and "至少" in p.note.text()
+    p.checks["school"].setChecked(True)
+    p.checks["cap"].setChecked(True)
+    p.values["cap"].setValue(20)
+    assert p.choice() == {"school": 1.0, "cap": 20}
+    QTest.mouseClick(p.go, Qt.MouseButton.LeftButton)
+    assert p.running and not p.go.isEnabled() and p.bar.isVisible() and p.stop_button.isVisible()
+    wait(app, lambda: not p.running)
+    app.processEvents()
+    assert ready(s, POLICY) and p.stack.currentWidget() is p.result and len(p.chart.panels) == 4 and p.grid.rowCount() == 4 and p.grid.columnCount() == len(COLUMNS)
+    assert [p.grid.item(r, 0).text() for r in range(4)] == ["不採取措施", "1　學校停課（100%）", "2　開放場所人數上限（20人）", "3　以上各項同時實施"]
+    assert p.grid.item(0, 5).text() == "0.0%" and p.grid.item(1, 5).text().endswith("%") and p.grid.item(0, 4).text() == f"{s.contacts.nnz:,}"
+    p.export(tmp_path / "p.csv")
+    back = pd.read_csv(tmp_path / "p.csv")
+    assert list(back.columns) == list(COLUMNS) and len(back) == 4 and (tmp_path / "p.csv").read_bytes()[:3] == b"\xef\xbb\xbf"
+    p.together.setChecked(False)
+    QTest.mouseClick(p.go, Qt.MouseButton.LeftButton)
+    wait(app, lambda: not p.running)
+    assert p.grid.rowCount() == 3 and "同時實施" not in p.note.text()
+    win.set_scheme("dark")
+    app.processEvents()
+    assert p.table is not None and p.chart.theme.name == "dark" and not p.chart.dirty
+    QTest.mouseClick(p.all, Qt.MouseButton.LeftButton)
+    assert len(p.choice()) == 14
+    generate(app, win, 600, 2)
+    assert p.table is None and p.stack.currentWidget() is p.blank and p.go.isEnabled()
+
+
+def test_policy_scenarios_can_be_cancelled_or_superseded(app, win):
+    """中止後恢復按鈕、不留下結果；計算途中更換網絡時，舊網絡的結果不採用。"""
+    generate(app, win, 3000)
+    p, s = win.policy, win.session
+    QTest.mouseClick(p.all, Qt.MouseButton.LeftButton)
+    QTest.mouseClick(p.go, Qt.MouseButton.LeftButton)
+    QTest.mouseClick(p.stop_button, Qt.MouseButton.LeftButton)
+    wait(app, lambda: not p.running)
+    assert p.table is None and not ready(s, POLICY) and p.go.isEnabled() and p.stack.currentWidget() is p.blank
+    QTest.mouseClick(p.go, Qt.MouseButton.LeftButton)
+    generate(app, win, 600, 2)
+    p.stop()
+    app.processEvents()
+    assert win.session is not s and p.table is None and not p.running and p.stack.currentWidget() is p.blank
 
 
 def test_task_thread_reports_success_and_failure(app):

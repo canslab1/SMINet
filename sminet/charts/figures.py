@@ -1,6 +1,6 @@
 """網絡圖表：六頁共34張，生成網絡後自動繪製；前四頁是驗證圖表，第五頁呈現混合型態，第六頁呈現網絡結構。
 
-另有兩頁進階分析各4張（k-核分解與移除節點分析），由使用者啟動後才計算；以及關係圖分頁所用的度分布。每張圖同時回傳數據表與滑鼠提示點。
+另有兩頁進階分析各4張（k-核分解與移除節點分析）與一頁政策情境4張，由使用者啟動後才計算；以及關係圖分頁所用的度分布。每張圖同時回傳數據表與滑鼠提示點。
 """
 from __future__ import annotations
 from dataclasses import dataclass, field
@@ -14,11 +14,14 @@ from ..core.structure import kmax, place_name, public_capacity, public_count, pu
 from ..analysis.graph import sample_clustering
 from .advanced import HALF, ORDERS, TARGET, core_by_degree, core_summary, cores, inner, removal, removal_summary, repeats
 from .mixing import KINDS, age_mixing, place_mixing, settings
+from .policy import numbered, policies
 from .projection import SIDES, assortativity
 from .topology import component_sizes, distance_table, graphs, neighbour_degree, place_clustering, uncorrelated, weight_table
 
 PAGES = {"degree": "度分布驗證", "people": "人口與場所驗證", "mechanism": "機制驗證", "contact": "接觸結構", "mixing": "混合型態", "structure": "網絡結構"}
 EXTRA = {"cores": "k-核分解", "removal": "移除節點分析"}      # 進階分析：不自動繪製，結果由advanced計算後才畫
+POLICY = "policy"                                          # 政策情境：同樣不自動繪製，結果由policy計算後才畫
+MANY = 10                                                  # 政策情境的列數超過此數時，縱軸只標編號
 MAX_POINTS = 1500       # 散布圖最多繪製的點數；超過時隨機抽樣並於副標題註明
 
 
@@ -875,11 +878,86 @@ def _closure_degree(ax, s, t):
     return _closure(ax, s, t, "平均接觸度", "分類關閉：平均接觸度", "關閉全部某一類場所之後，平均每人當天接觸的人數", "{:.1f}", False)
 
 
+# ---------------- 政策情境（按需執行，見policy） ----------------
+def _scenarios(s):
+    """(比較表, 各列的名稱, 各列的縱座標)：第一列為不採取措施，其餘各情境依序編號；縱座標由上而下排列。"""
+    table = policies(s)[0]
+    return table, numbered(table), np.arange(len(table))[::-1]
+
+
+def _rows(ax, names, y):
+    """把各情境標在縱軸上，回傳標籤的字級；情境超過MANY個時只標編號，名稱見比較表。"""
+    many = len(y) > MANY
+    size = 7 if many else 7.8
+    ax.set_yticks(y, [n.split("　")[0] if many else n for n in names], fontsize=size)
+    ax.set_ylim(-0.7, len(y) - 0.3)
+    return size
+
+
+def _policy_tradeoff(ax, s, t):
+    """呈現各項政策的代價與效果：橫軸為取消的造訪占全部非根分身點的比例，縱軸為接觸對數的減幅；愈靠左上，效率愈高。點旁的數字是情境的編號。"""
+    table, names, _ = _scenarios(s)
+    title, x, y = "代價與效果", table["取消的人次占非根分身點的比例"].to_numpy(), table["接觸對數的減幅"].to_numpy()
+    _style(ax, t, title, "愈靠左上，取消較少的造訪而減少較多的接觸；數字為情境的編號", "取消的人次占非根分身點的比例", "接觸對數的減幅", "both")
+    ax.plot(x[1:], y[1:], "o", color=t.series[0], markersize=6, markeredgewidth=0, zorder=3)
+    for k in range(1, len(table)):                         # 編號交替標在點的右上與右下，相鄰而重疊的點才分得開
+        ax.annotate(str(k), (x[k], y[k]), xytext=(5, 4 if k % 2 else -10), textcoords="offset points", color=t.ink, fontsize=8.5)
+    ax.set_xlim(0, max(float(x.max()), 0.01) * 1.12)
+    ax.set_ylim(0, max(float(y.max()), 0.01) * 1.12)
+    ax.xaxis.set_major_formatter(PercentFormatter(1, decimals=0))
+    ax.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
+    return Panel(title, ax, table, [(x[1:], y[1:], [f"{n}：取消{a:.1%}的人次，接觸對數減少{b:.1%}" for n, a, b in zip(names[1:], x[1:], y[1:])])])
+
+
+def _marks(ax, s, t, title, sub, xlabel, series):
+    """各情境一列、每個指標一種標記的點圖，橫軸為對數刻度；series為[(欄名, 圖例, 標記, 顏色), …]。數值為0者無法畫在對數軸上，略去。"""
+    table, names, y = _scenarios(s)
+    _style(ax, t, title, sub, xlabel, "", "both")
+    pts = []
+    for column, name, mark, color in series:
+        x = table[column].to_numpy()
+        ok = x > 0
+        ax.plot(x[ok], y[ok], mark, color=color, markersize=5.5, markeredgewidth=0, label=name, zorder=3)
+        pts.append((x[ok], y[ok], [f"{n}　{name}：{v:,.1f}" for n, v in zip(np.array(names)[ok], x[ok])]))
+    _plain_log(ax, "x")
+    _rows(ax, names, y)
+    ax.legend(frameon=False, fontsize=8.2, labelcolor=t.ink2, handlelength=1, ncols=len(series), loc="lower center", bbox_to_anchor=(0.5, 1.0), columnspacing=1.2, borderaxespad=0.1)
+    return Panel(title, ax, table, pts)
+
+
+def _policy_degree(ax, s, t):
+    """呈現各情境的接觸度（D-09）：全體的平均與中位數，以及緊密接觸度的平均。"""
+    return _marks(ax, s, t, "接觸度的變化", "", "接觸度（對數刻度）",
+                  [("平均接觸度", "平均", "o", t.ink), ("接觸度的中位數", "中位數", "D", t.ink2), ("緊密接觸度的平均", "緊密接觸的平均", "^", t.series[0])])
+
+
+def _policy_giant(ax, s, t):
+    """呈現各情境的最大連通分量占人口的比例：政策能否把網絡打散。"""
+    table, names, y = _scenarios(s)
+    title, x = "最大連通分量", table["最大連通分量占人口的比例"].to_numpy()
+    _style(ax, t, title, "仍連在一起的人口比例", "占人口的比例", "", "x")
+    ax.barh(y, x, height=0.62, color=[t.ink2, *[t.series[0]] * (len(x) - 1)], zorder=2)
+    size = _rows(ax, names, y)
+    for a, b in zip(x, y):
+        ax.annotate(f"{a:.1%}", (a, b), xytext=(3, 0), textcoords="offset points", va="center", color=t.ink2, fontsize=size)
+    ax.set_xlim(0, 1.16)
+    ax.set_xticks(np.arange(0, 1.01, 0.25))
+    ax.xaxis.set_major_formatter(PercentFormatter(1, decimals=0))
+    return Panel(title, ax, table, [(x, y, [f"{n}：{v:.1%}" for n, v in zip(names, x)])])
+
+
+def _policy_ages(ax, s, t):
+    """呈現各情境下三個年齡層的平均接觸度：政策影響的是哪些人。"""
+    return _marks(ax, s, t, "各年齡層的平均接觸度", "", "平均接觸度（對數刻度）",
+                  [("未滿15歲的平均接觸度", "未滿15歲", "o", t.parts[1]), ("15至64歲的平均接觸度", "15至64歲", "s", t.parts[2]), ("65歲以上的平均接觸度", "65歲以上", "^", t.parts[3])])
+
+
 LAYOUT = {"degree": (_fixed, _visits, _capacity, _contact), "people": (_age, _household, _outing, _team, _roles, _survey),
           "mechanism": (_places, _attach, _occupancy, _lock, _cutoff, _time), "contact": (_by_role, _super, _family, _biggest, _cluster, _business),
           "mixing": (_age_all, _age_close, _age_casual, _age_degree, _settings, _place_links),
           "structure": (_knn, _distance, _components, _weights, _category_degree, _category_cluster),
-          "cores": (_core_ccdf, _core_degree, _core_roles, _core_places), "removal": (_remove_people, _close_places, _closure_giant, _closure_degree)}
+          "cores": (_core_ccdf, _core_degree, _core_roles, _core_places), "removal": (_remove_people, _close_places, _closure_giant, _closure_degree),
+          POLICY: (_policy_tradeoff, _policy_degree, _policy_giant, _policy_ages)}
 
 
 def draw_page(fig, page, session, theme):

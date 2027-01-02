@@ -1,4 +1,4 @@
-"""主視窗：整合參數面板、網絡視圖、接觸關係圖與場所關係圖、各頁圖表、進階分析、摘要表與檔案功能。"""
+"""主視窗：整合參數面板、網絡視圖、接觸關係圖與場所關係圖、各頁圖表、進階分析、政策情境、摘要表與檔案功能。"""
 from __future__ import annotations
 from pathlib import Path
 from PySide6.QtCore import QSettings, Qt
@@ -13,6 +13,7 @@ from .advanced_panel import AdvancedPanel
 from .chart_panel import ChartPanel
 from .network_view import NetworkView
 from .parameter_panel import ParameterPanel
+from .policy_panel import PolicyPanel
 from .relation_view import RelationView
 from .summary_panel import SummaryPanel, Tiles
 from .table_panel import TablePanel
@@ -46,7 +47,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"SMINet {__version__}　社會分身點二分網絡")
         self.resize(1440, 920)
         self.panel, self.tiles, self.tabs = ParameterPanel(), Tiles(), QTabWidget(documentMode=True)
-        self.network, self.summary, self.tables, self.advanced = NetworkView(), SummaryPanel(), TablePanel(), AdvancedPanel()
+        self.network, self.summary, self.tables, self.advanced, self.policy = NetworkView(), SummaryPanel(), TablePanel(), AdvancedPanel(), PolicyPanel()
         self.relations = {k: RelationView(k) for k in SIDES}
         self.charts = {k: ChartPanel(k) for k in PAGES}
         self.tabs.addTab(self.network, "網絡視圖")
@@ -55,6 +56,7 @@ class MainWindow(QMainWindow):
         for k, name in PAGES.items():
             self.tabs.addTab(self.charts[k], name)
         self.tabs.addTab(self.advanced, "進階分析")
+        self.tabs.addTab(self.policy, "政策情境")
         self.tabs.addTab(self.tables, "摘要表")
         self.tabs.addTab(self.summary, "驗證總表")
         right = QWidget()
@@ -158,7 +160,7 @@ class MainWindow(QMainWindow):
         self.tiles.set_session(self.session)
         self.summary.set_session(self.session, self.theme)
         self.network.set_session(self.session, self.theme)
-        for c in (*self.relations.values(), *self.charts.values(), self.advanced, self.tables):
+        for c in (*self.relations.values(), *self.charts.values(), self.advanced, self.policy, self.tables):
             c.set_session(self.session, self.theme)
 
     def _failed(self, text):
@@ -203,7 +205,7 @@ class MainWindow(QMainWindow):
             self._guard(lambda: export_graphml(path, self.session.graph), f"已匯出{path}")
 
     def save_charts(self):
-        """匯出全部的圖表頁；進階分析只匯出已經算過的。"""
+        """匯出全部的圖表頁；進階分析與政策情境只匯出已經算過的。"""
         d = QFileDialog.getExistingDirectory(self, "選擇圖表輸出資料夾")
         if d:
             try:
@@ -222,5 +224,6 @@ class MainWindow(QMainWindow):
             self.thread_.cancel()
             self.thread_.wait()
         self.advanced.stop()
+        self.policy.stop()
         super().closeEvent(e)
 

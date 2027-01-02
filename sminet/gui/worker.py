@@ -1,4 +1,4 @@
-"""背景執行緒：生成與分析網絡、執行進階分析時保持介面可操作，並支援中止。"""
+"""背景執行緒：生成與分析網絡、執行進階分析與政策情境時保持介面可操作，並支援中止。"""
 from __future__ import annotations
 import traceback
 from PySide6.QtCore import QThread, Signal

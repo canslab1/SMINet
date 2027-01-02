@@ -9,7 +9,7 @@ from matplotlib.figure import Figure
 from networkx.algorithms import bipartite
 from sminet.analysis.session import run
 from sminet.charts import DARK, LIGHT, PAGES, draw_page
-from sminet.charts.figures import EXTRA, LAYOUT
+from sminet.charts.figures import EXTRA, LAYOUT, POLICY
 from sminet.charts.projection import SIDES, build, components, distances, giant
 from sminet.charts.topology import component_sizes, distance_table, graphs, neighbour_degree, place_clustering, uncorrelated, weight_table
 from sminet.core.params import CATEGORY, CATEGORY_ZH, Params
@@ -103,4 +103,4 @@ def test_structure_page_draws(n):
         panels = draw_page(fig, "structure", s, theme)
         canvas.draw()
         assert len(panels) == 6 == len(fig.axes) and all(len(p.table) and p.points for p in panels)
-    assert [*PAGES, *EXTRA] == list(LAYOUT) and sum(len(LAYOUT[k]) for k in PAGES) == 34
+    assert [*PAGES, *EXTRA, POLICY] == list(LAYOUT) and sum(len(LAYOUT[k]) for k in PAGES) == 34
